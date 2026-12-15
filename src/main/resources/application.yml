@@ -1,0 +1,37 @@
+spring:
+  application:
+    name: reservepay
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/reservepay}
+    username: ${DB_USER:reservepay}
+    password: ${DB_PASSWORD:reservepay}
+  sql:
+    init:
+      mode: always
+  task:
+    scheduling:
+      pool:
+        size: 2
+
+mybatis:
+  configuration:
+    map-underscore-to-camel-case: true
+    jdbc-type-for-null: NULL
+    arg-name-based-constructor-auto-mapping: true   # record 생성자 매핑
+
+server:
+  port: 8080
+  error:
+    include-stacktrace: never
+
+reservepay:
+  pg:
+    channel: FAKE_A          # FAKE_A | PORTONE (포트원은 키 설정 전까지 미구현 어댑터)
+  payout:
+    fail-rate: 0.05          # 가짜 이체 실패율 5%
+  fee-rate-bps: 300          # 수수료 3.0% (basis points)
+  seed: true                 # 기동 시 데모 데이터 생성
+
+logging:
+  level:
+    com.reservepay: info
