@@ -1,7 +1,12 @@
 package com.reservepay.config;
 
+import com.reservepay.autopay.BillingKeyMapper;
+import com.reservepay.fakepg.FakePgMapper;
 import com.reservepay.member.MemberMapper;
+import com.reservepay.member.PayAuthMapper;
+import com.reservepay.push.PushMapper;
 import com.reservepay.restaurant.RestaurantMapper;
+import org.springframework.security.crypto.encrypt.TextEncryptor;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -23,7 +28,9 @@ public class DataSeeder {
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
     @Bean
-    CommandLineRunner seed(MemberMapper memberMapper, RestaurantMapper restaurantMapper, PasswordEncoder encoder) {
+    CommandLineRunner seed(MemberMapper memberMapper, RestaurantMapper restaurantMapper, PasswordEncoder encoder,
+                           PayAuthMapper payAuthMapper, FakePgMapper fakePgMapper,
+                           BillingKeyMapper billingKeyMapper, PushMapper pushMapper, TextEncryptor textEncryptor) {
         return args -> {
             if (memberMapper.count() > 0) {
                 return;
@@ -48,7 +55,14 @@ public class DataSeeder {
                     restaurantMapper.insertSlot(r2, slotAt, 20);
                 }
             }
-            log.info("demo data seeded: admin@demo.io / customer@demo.io / owner1@demo.io / owner2@demo.io (pw: password123!), customerId={}", customer);
+            // 2단계 데모: 결제 비밀번호(123456), 등록 카드(빌링키), 푸시 구독
+            payAuthMapper.upsertPassword(customer, encoder.encode("123456"));
+            String billingKey = "FAKEBKSEED" + customer;
+            fakePgMapper.insertBillingKey(billingKey, "데모카드 1234", false);
+            billingKeyMapper.insert(customer, "FAKE_A", textEncryptor.encrypt(billingKey), "데모카드 1234");
+            pushMapper.upsert(customer, "seed-endpoint-" + customer, "{}");
+
+            log.info("demo data seeded: admin@demo.io / customer@demo.io / owner1@demo.io / owner2@demo.io (pw: password123!), 결제 비밀번호 123456, customerId={}", customer);
         };
     }
 }

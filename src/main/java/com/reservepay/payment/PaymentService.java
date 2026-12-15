@@ -32,18 +32,21 @@ public class PaymentService {
     private final RestaurantMapper restaurantMapper;
     private final SupportMapper supportMapper;
     private final PgClient pgClient;
+    private final com.reservepay.member.PayAuthService payAuthService;
 
     public PaymentService(PaymentMapper paymentMapper, OrderMapper orderMapper,
-                          RestaurantMapper restaurantMapper, SupportMapper supportMapper, PgClient pgClient) {
+                          RestaurantMapper restaurantMapper, SupportMapper supportMapper, PgClient pgClient,
+                          com.reservepay.member.PayAuthService payAuthService) {
         this.paymentMapper = paymentMapper;
         this.orderMapper = orderMapper;
         this.restaurantMapper = restaurantMapper;
         this.supportMapper = supportMapper;
         this.pgClient = pgClient;
+        this.payAuthService = payAuthService;
     }
 
-    /** 결제창 복귀 후 확정 요청 — 4.2의 6~8단계 */
-    public Map<String, Object> confirm(Long memberId, Long orderId) {
+    /** 결제창 복귀 후 확정 요청 — 4.2의 6~8단계. 첫 확정에는 결제 인증 토큰 필요 (13.5) */
+    public Map<String, Object> confirm(Long memberId, Long orderId, String confirmationToken) {
         Order order = orderMapper.findById(orderId);
         if (order == null || !order.memberId().equals(memberId)) {
             throw new ApiException(ErrorCode.COM_0004);
@@ -54,6 +57,10 @@ public class PaymentService {
         }
         if (Payment.APPROVED.equals(payment.status()) && Order.CONFIRMED.equals(order.status())) {
             return Map.of("orderStatus", Order.CONFIRMED, "paymentStatus", Payment.APPROVED); // 멱등 (6.7)
+        }
+        if (Payment.PENDING.equals(payment.status())) {
+            // 토큰은 주문과 금액에 묶여 있고 한 번만 쓴다. `확인 중` 재확인에는 다시 요구하지 않음
+            payAuthService.consume(memberId, "ORDER", orderId, payment.amount(), confirmationToken);
         }
         return resolve(payment, safeGetPayment(payment.paymentKey()));
     }

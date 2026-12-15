@@ -37,10 +37,13 @@ public class AdminController {
     private final OrderMapper orderMapper;
     private final RefundMapper refundMapper;
     private final BatchJobs batchJobs;
+    private final com.reservepay.member.PayAuthService payAuthService;
 
     public AdminController(ReconService reconService, SettlementService settlementService,
                            SettlementMapper settlementMapper, SupportMapper supportMapper,
-                           OrderMapper orderMapper, RefundMapper refundMapper, BatchJobs batchJobs) {
+                           OrderMapper orderMapper, RefundMapper refundMapper, BatchJobs batchJobs,
+                           com.reservepay.member.PayAuthService payAuthService) {
+        this.payAuthService = payAuthService;
         this.reconService = reconService;
         this.settlementService = settlementService;
         this.settlementMapper = settlementMapper;
@@ -48,6 +51,15 @@ public class AdminController {
         this.orderMapper = orderMapper;
         this.refundMapper = refundMapper;
         this.batchJobs = batchJobs;
+    }
+
+    /** 결제 비밀번호 잠금 해제 — 설계서 13.5 */
+    @PostMapping("/members/{memberId}/pay-password/unlock")
+    public Map<String, Object> unlockPayPassword(@PathVariable Long memberId, HttpServletRequest request) {
+        Member admin = AuthFilter.requireMember(request);
+        payAuthService.unlock(memberId);
+        supportMapper.insertAudit(admin.id(), "PAY_PASSWORD_UNLOCK", "MEMBER", memberId.toString(), null);
+        return Map.of("result", "OK");
     }
 
     // ---- 배치 수동 실행 ----

@@ -29,9 +29,22 @@ public interface SupportMapper {
                      @Param("targetType") String targetType, @Param("targetId") String targetId,
                      @Param("detail") String detail);
 
-    // ---- 알림 발송 대기 (3.2, 발송은 2단계) ----
+    // ---- 알림 발송 대기 (3.2, 5.5): 발송은 디스패처가 비동기로 ----
     @Insert("INSERT INTO notification_outbox(member_id, title, body) VALUES (#{memberId}, #{title}, #{body})")
     void insertNotification(@Param("memberId") Long memberId, @Param("title") String title, @Param("body") String body);
+
+    @Insert("INSERT INTO notification_outbox(member_id, title, body, link) VALUES (#{memberId}, #{title}, #{body}, #{link})")
+    void insertNotificationWithLink(@Param("memberId") Long memberId, @Param("title") String title,
+                                    @Param("body") String body, @Param("link") String link);
+
+    record Notification(Long id, Long memberId, String channel, String title, String body, String status,
+                        String link, java.time.Instant createdAt) {}
+
+    @Select("SELECT * FROM notification_outbox WHERE status = 'PENDING' ORDER BY id LIMIT 100")
+    List<Notification> findPendingNotifications();
+
+    @Update("UPDATE notification_outbox SET status = 'SENT' WHERE id = #{id} AND status = 'PENDING'")
+    int markNotificationSent(Long id);
 
     // ---- 수동 확인 큐 (9.5) ----
     @Insert("""

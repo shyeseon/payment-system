@@ -51,20 +51,25 @@ public class OrderController {
     public record CreateRequest(@NotNull Long slotId,
                                 @Min(1) @Max(20) int headcount,
                                 @NotBlank @Size(max = 64) String idempotencyKey,
-                                @Pattern(regexp = "CARD|EASY_PAY") String method) {}
+                                @Pattern(regexp = "CARD|EASY_PAY") String method,
+                                Boolean autoPay) {}
 
     @PostMapping
     public Map<String, Object> create(@RequestBody @Validated CreateRequest req, HttpServletRequest request) {
         Member member = AuthFilter.requireMember(request);
         return orderService.create(member.id(), req.slotId(), req.headcount(), req.idempotencyKey(),
-                req.method() == null ? "CARD" : req.method());
+                req.method() == null ? "CARD" : req.method(), Boolean.TRUE.equals(req.autoPay()));
     }
 
-    /** 결제창 복귀 후 확정 — 주소의 성공 여부는 믿지 않고 서버가 PG에 조회 (12.2) */
+    public record ConfirmPaymentRequest(String confirmationToken) {}
+
+    /** 결제창 복귀 후 확정 — 주소의 성공 여부는 믿지 않고 서버가 PG에 조회 (12.2). 첫 확정에는 결제 인증 필요 (13.5) */
     @PostMapping("/{id}/confirm-payment")
-    public Map<String, Object> confirmPayment(@PathVariable Long id, HttpServletRequest request) {
+    public Map<String, Object> confirmPayment(@PathVariable Long id,
+                                              @RequestBody(required = false) ConfirmPaymentRequest req,
+                                              HttpServletRequest request) {
         Member member = AuthFilter.requireMember(request);
-        return paymentService.confirm(member.id(), id);
+        return paymentService.confirm(member.id(), id, req == null ? null : req.confirmationToken());
     }
 
     public record CancelRequest(@NotBlank @Size(max = 64) String refundKey) {}

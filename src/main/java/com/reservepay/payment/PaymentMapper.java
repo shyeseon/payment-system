@@ -19,6 +19,18 @@ public interface PaymentMapper {
     Long insert(@Param("paymentKey") String paymentKey, @Param("orderId") Long orderId,
                 @Param("method") String method, @Param("amount") long amount, @Param("pgChannel") String pgChannel);
 
+    /** 자동결제(식사비): 빌링키 청구는 동기 확정이라 승인 상태로 바로 기록 — 설계서 5.3 */
+    @Select("""
+            INSERT INTO payment(payment_key, order_id, kind, method, amount, remaining_cancelable, status,
+                                pg_channel, pg_tx_id, approved_at, capture_date)
+            VALUES (#{paymentKey}, #{orderId}, 'MEAL', 'CARD', #{amount}, #{amount}, 'APPROVED',
+                    #{pgChannel}, #{pgTxId}, now(), #{captureDate})
+            RETURNING id
+            """)
+    Long insertApprovedMeal(@Param("paymentKey") String paymentKey, @Param("orderId") Long orderId,
+                            @Param("amount") long amount, @Param("pgChannel") String pgChannel,
+                            @Param("pgTxId") String pgTxId, @Param("captureDate") LocalDate captureDate);
+
     @Select("SELECT * FROM payment WHERE payment_key = #{paymentKey}")
     Payment findByKey(String paymentKey);
 

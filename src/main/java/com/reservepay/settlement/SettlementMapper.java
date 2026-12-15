@@ -52,6 +52,9 @@ public interface SettlementMapper {
     @Update("DELETE FROM settlement_ledger WHERE order_id = #{orderId} AND status = 'PENDING'")
     int deletePendingByOrder(Long orderId);
 
+    @Update("DELETE FROM settlement_ledger WHERE order_id = #{orderId} AND entry_type = #{entryType} AND status = 'PENDING'")
+    int deletePendingByOrderAndType(@Param("orderId") Long orderId, @Param("entryType") String entryType);
+
     // ---- 지급 (16.4) ----
 
     @Select("""
@@ -125,20 +128,21 @@ public interface SettlementMapper {
     long feeOutOn(LocalDate date);
 
     record DailyBalance(Long id, LocalDate balanceDate, Long prevBalance, Long paidIn, Long refunded,
-                        Long paidOut, Long feeOut, Long expectedBalance, Long actualBalance, Boolean matched,
-                        java.time.Instant createdAt) {}
+                        Long pointIn, Long paidOut, Long feeOut, Long expectedBalance, Long actualBalance,
+                        Boolean matched, java.time.Instant createdAt) {}
 
     @Select("""
-            INSERT INTO daily_balance(balance_date, prev_balance, paid_in, refunded, paid_out, fee_out,
+            INSERT INTO daily_balance(balance_date, prev_balance, paid_in, refunded, point_in, paid_out, fee_out,
                                       expected_balance, actual_balance, matched)
-            VALUES (#{date}, #{prev}, #{paidIn}, #{refunded}, #{paidOut}, #{feeOut}, #{expected}, #{actual}, #{matched})
+            VALUES (#{date}, #{prev}, #{paidIn}, #{refunded}, #{pointIn}, #{paidOut}, #{feeOut}, #{expected}, #{actual}, #{matched})
             ON CONFLICT (balance_date) DO UPDATE SET prev_balance = #{prev}, paid_in = #{paidIn},
-                refunded = #{refunded}, paid_out = #{paidOut}, fee_out = #{feeOut},
+                refunded = #{refunded}, point_in = #{pointIn}, paid_out = #{paidOut}, fee_out = #{feeOut},
                 expected_balance = #{expected}, actual_balance = #{actual}, matched = #{matched}
             RETURNING id
             """)
     Long upsertDailyBalance(@Param("date") LocalDate date, @Param("prev") long prev, @Param("paidIn") long paidIn,
-                            @Param("refunded") long refunded, @Param("paidOut") long paidOut,
+                            @Param("refunded") long refunded, @Param("pointIn") long pointIn,
+                            @Param("paidOut") long paidOut,
                             @Param("feeOut") long feeOut, @Param("expected") long expected,
                             @Param("actual") long actual, @Param("matched") boolean matched);
 

@@ -12,9 +12,9 @@ public interface OrderMapper {
 
     @Select("""
             INSERT INTO orders(member_id, restaurant_id, seat_slot_id, slot_at, headcount, deposit_amount,
-                               fee_rate_bps, refund_rule, status, idempotency_key, hold_expires_at)
+                               fee_rate_bps, refund_rule, status, idempotency_key, hold_expires_at, auto_pay)
             VALUES (#{memberId}, #{restaurantId}, #{seatSlotId}, #{slotAt}, #{headcount}, #{depositAmount},
-                    #{feeRateBps}, #{refundRule}::jsonb, #{status}, #{idempotencyKey}, #{holdExpiresAt})
+                    #{feeRateBps}, #{refundRule}::jsonb, #{status}, #{idempotencyKey}, #{holdExpiresAt}, #{autoPay})
             RETURNING id
             """)
     Long insert(@Param("memberId") Long memberId, @Param("restaurantId") Long restaurantId,
@@ -22,7 +22,7 @@ public interface OrderMapper {
                 @Param("headcount") int headcount, @Param("depositAmount") long depositAmount,
                 @Param("feeRateBps") int feeRateBps, @Param("refundRule") String refundRule,
                 @Param("status") String status, @Param("idempotencyKey") String idempotencyKey,
-                @Param("holdExpiresAt") Instant holdExpiresAt);
+                @Param("holdExpiresAt") Instant holdExpiresAt, @Param("autoPay") boolean autoPay);
 
     @Select("SELECT * FROM orders WHERE id = #{id}")
     Order findById(Long id);

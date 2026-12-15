@@ -36,12 +36,16 @@ public class OrderService {
     private final SettlementService settlementService;
     private final SupportMapper supportMapper;
     private final TransactionTemplate transactionTemplate;
+    private final com.reservepay.autopay.BillingKeyMapper billingKeyMapper;
+    private final com.reservepay.push.PushMapper pushMapper;
     private final String pgChannel;
     private final int feeRateBps;
 
     public OrderService(OrderMapper orderMapper, RestaurantMapper restaurantMapper, PaymentMapper paymentMapper,
                         RefundService refundService, SettlementService settlementService, SupportMapper supportMapper,
                         TransactionTemplate transactionTemplate,
+                        com.reservepay.autopay.BillingKeyMapper billingKeyMapper,
+                        com.reservepay.push.PushMapper pushMapper,
                         @Value("${reservepay.pg.channel:FAKE_A}") String pgChannel,
                         @Value("${reservepay.fee-rate-bps:300}") int feeRateBps) {
         this.orderMapper = orderMapper;
@@ -51,6 +55,8 @@ public class OrderService {
         this.settlementService = settlementService;
         this.supportMapper = supportMapper;
         this.transactionTemplate = transactionTemplate;
+        this.billingKeyMapper = billingKeyMapper;
+        this.pushMapper = pushMapper;
         this.pgChannel = pgChannel;
         this.feeRateBps = feeRateBps;
     }
@@ -60,7 +66,8 @@ public class OrderService {
      * 멱등성 키 확인 → 좌석 선점 → 주문 생성(결제 대기). 주문서는 결제 전에 만든다.
      */
     @Transactional
-    public Map<String, Object> create(Long memberId, Long slotId, int headcount, String idempotencyKey, String method) {
+    public Map<String, Object> create(Long memberId, Long slotId, int headcount, String idempotencyKey,
+                                      String method, boolean autoPay) {
         // 멱등성 키 확인을 선점보다 먼저 (4.2 원칙)
         Order existing = orderMapper.findByIdempotencyKey(memberId, idempotencyKey);
         if (existing != null) {
@@ -79,6 +86,10 @@ public class OrderService {
         if (deposit == 0 && orderMapper.countActiveNoDeposit(memberId) >= NO_DEPOSIT_MAX_ACTIVE) {
             throw new ApiException(ErrorCode.RSV_2005);
         }
+        if (autoPay && (billingKeyMapper.findActive(memberId) == null || pushMapper.countByMember(memberId) == 0)) {
+            // 자동결제 신청 조건: 카드 등록 + 푸시 구독. 없으면 안내하고 현장 결제로 (5.2)
+            throw new ApiException(ErrorCode.RSV_2006);
+        }
         // 좌석 선점: 조건부 UPDATE (7장 1단계). 실패하면 트랜잭션 롤백으로 함께 풀림
         if (restaurantMapper.holdSeats(slotId, headcount) == 0) {
             throw new ApiException(ErrorCode.RSV_2001);
@@ -88,7 +99,8 @@ public class OrderService {
         Long orderId;
         try {
             orderId = orderMapper.insert(memberId, slot.restaurantId(), slotId, slot.slotAt(), headcount,
-                    deposit, feeRateBps, RefundPolicy.DEFAULT_RULE_JSON, status, idempotencyKey, holdExpiresAt);
+                    deposit, feeRateBps, RefundPolicy.DEFAULT_RULE_JSON, status, idempotencyKey, holdExpiresAt,
+                    autoPay);
         } catch (DuplicateKeyException e) {
             throw new ApiException(ErrorCode.RSV_2002); // 동시 중복 요청: 롤백으로 선점도 해제
         }

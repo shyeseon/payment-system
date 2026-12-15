@@ -50,4 +50,17 @@ public class FakePgController {
         }
         return Map.of("status", "APPROVED", "pgTxId", pgTxId);
     }
+
+    public record IssueBillingKeyRequest(@NotBlank String cardLabel, String simulate) {}
+
+    /**
+     * 빌링키 발급 "결제창" 흉내 — 설계서 5.2. 카드정보는 PG(여기)에서 끝나고
+     * 우리 서버는 돌려받은 빌링키만 등록한다. simulate=DECLINE이면 청구가 항상 거절되는 카드
+     */
+    @PostMapping("/issue-billing-key")
+    public Map<String, Object> issueBillingKey(@RequestBody @Validated IssueBillingKeyRequest req) {
+        String billingKey = "FAKEBK" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
+        fakePgMapper.insertBillingKey(billingKey, req.cardLabel(), "DECLINE".equals(req.simulate()));
+        return Map.of("status", "ISSUED", "billingKey", billingKey, "cardLabel", req.cardLabel());
+    }
 }

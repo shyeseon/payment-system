@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS payment (
     id                   bigserial PRIMARY KEY,
     payment_key          varchar(32) NOT NULL UNIQUE,                -- 결제 ID: UUID 32자 (6.6)
     order_id             bigint NOT NULL REFERENCES orders(id),
-    kind                 varchar(20) NOT NULL CHECK (kind IN ('DEPOSIT')),
+    kind                 varchar(20) NOT NULL CHECK (kind IN ('DEPOSIT','MEAL')),
     method               varchar(20) NOT NULL CHECK (method IN ('CARD','EASY_PAY')),
     amount               bigint NOT NULL CHECK (amount > 0),
     remaining_cancelable bigint NOT NULL,
@@ -124,8 +124,8 @@ CREATE TABLE IF NOT EXISTS settlement_ledger (
     id             bigserial PRIMARY KEY,
     restaurant_id  bigint NOT NULL REFERENCES restaurant(id),
     order_id       bigint NOT NULL REFERENCES orders(id),
-    payment_id     bigint NOT NULL REFERENCES payment(id),
-    entry_type     varchar(30) NOT NULL CHECK (entry_type IN ('NOSHOW_PENALTY','LATE_CANCEL_PENALTY')),
+    payment_id     bigint REFERENCES payment(id),                    -- 전액 포인트 결제는 NULL
+    entry_type     varchar(30) NOT NULL CHECK (entry_type IN ('NOSHOW_PENALTY','LATE_CANCEL_PENALTY','AUTO_PAYMENT')),
     gross_amount   bigint NOT NULL,
     fee_amount     bigint NOT NULL,                                  -- 3.0% 건별, 원 미만 절사 (16.2)
     net_amount     bigint NOT NULL,
@@ -182,6 +182,7 @@ CREATE TABLE IF NOT EXISTS daily_balance (
     prev_balance     bigint NOT NULL,
     paid_in          bigint NOT NULL,
     refunded         bigint NOT NULL,
+    point_in         bigint NOT NULL DEFAULT 0,                      -- 포인트 사용분 충당 (2단계)
     paid_out         bigint NOT NULL,
     fee_out          bigint NOT NULL,                                -- 수수료 대체 (16.5)
     expected_balance bigint NOT NULL,
@@ -235,6 +236,116 @@ CREATE TABLE IF NOT EXISTS audit_log (                                -- 감사 
     target_id        varchar(60) NOT NULL,
     detail           varchar(1000),
     created_at       timestamptz NOT NULL DEFAULT now()
+);
+
+-- ===== 2단계 (설계서 5장, 13.5) =====
+
+-- 기존 DB 반영: 재기동마다 실행돼도 안전한 멱등 변경
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS auto_pay boolean NOT NULL DEFAULT false;
+ALTER TABLE payment DROP CONSTRAINT IF EXISTS payment_kind_check;
+ALTER TABLE payment ADD CONSTRAINT payment_kind_check CHECK (kind IN ('DEPOSIT','MEAL'));
+ALTER TABLE settlement_ledger DROP CONSTRAINT IF EXISTS settlement_ledger_entry_type_check;
+ALTER TABLE settlement_ledger ADD CONSTRAINT settlement_ledger_entry_type_check
+    CHECK (entry_type IN ('NOSHOW_PENALTY','LATE_CANCEL_PENALTY','AUTO_PAYMENT'));
+ALTER TABLE settlement_ledger ALTER COLUMN payment_id DROP NOT NULL;  -- 전액 포인트 결제는 PG 결제 행이 없음
+ALTER TABLE daily_balance ADD COLUMN IF NOT EXISTS point_in bigint NOT NULL DEFAULT 0; -- 포인트 사용분 충당 (16.5 확장)
+ALTER TABLE notification_outbox ADD COLUMN IF NOT EXISTS link varchar(300);            -- 승인 화면 링크 (5.3)
+
+-- 결제 비밀번호: 로그인 비밀번호와 별개, 5회 실패 잠금 (13.5)
+CREATE TABLE IF NOT EXISTS pay_password (
+    member_id      bigint PRIMARY KEY REFERENCES member(id),
+    password_hash  varchar(100) NOT NULL,
+    fail_count     integer NOT NULL DEFAULT 0,
+    locked         boolean NOT NULL DEFAULT false,
+    updated_at     timestamptz NOT NULL DEFAULT now()
+);
+
+-- 일회용 결제 인증 값: 대상·금액에 묶이고 5분 유효, 한 번 쓰면 소멸 (13.5)
+CREATE TABLE IF NOT EXISTS payment_confirmation (
+    id           bigserial PRIMARY KEY,
+    member_id    bigint NOT NULL REFERENCES member(id),
+    target_type  varchar(20) NOT NULL,              -- ORDER | AUTO_PAY
+    target_id    bigint NOT NULL,
+    amount       bigint NOT NULL,
+    token_hash   varchar(64) NOT NULL UNIQUE,
+    method       varchar(20) NOT NULL,              -- PASSWORD (패스키는 클라이언트 구현체 추가 시)
+    used         boolean NOT NULL DEFAULT false,
+    expires_at   timestamptz NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+-- 빌링키: 발급은 PG 직접 전달 방식, 본문은 암호화 저장 (5.2)
+CREATE TABLE IF NOT EXISTS billing_key (
+    id               bigserial PRIMARY KEY,
+    member_id        bigint NOT NULL REFERENCES member(id),
+    pg_channel       varchar(20) NOT NULL,
+    billing_key_enc  text NOT NULL,
+    card_label       varchar(50) NOT NULL,
+    status           varchar(10) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','BLOCKED','DELETED')),
+    block_reason     varchar(200),
+    created_at       timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_key_active ON billing_key(member_id) WHERE status = 'ACTIVE';
+
+-- 푸시 구독 기기 테이블 (5.5, 12.3)
+CREATE TABLE IF NOT EXISTS push_subscription (
+    id          bigserial PRIMARY KEY,
+    member_id   bigint NOT NULL REFERENCES member(id),
+    endpoint    varchar(500) NOT NULL UNIQUE,
+    sub_json    jsonb NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_push_member ON push_subscription(member_id);
+
+-- 포인트: 보유와 예약 중 분리, 사용 가능 = 보유 − 예약 중 (5.4)
+CREATE TABLE IF NOT EXISTS point_balance (
+    member_id  bigint PRIMARY KEY REFERENCES member(id),
+    balance    bigint NOT NULL DEFAULT 0 CHECK (balance >= 0),
+    reserved   bigint NOT NULL DEFAULT 0 CHECK (reserved >= 0 AND reserved <= balance)
+);
+
+CREATE TABLE IF NOT EXISTS point_ledger (
+    id          bigserial PRIMARY KEY,
+    member_id   bigint NOT NULL REFERENCES member(id),
+    kind        varchar(12) NOT NULL CHECK (kind IN ('EARN','USE','RESTORE','EARN_REVERT')),
+    amount      bigint NOT NULL CHECK (amount > 0),
+    ref_type    varchar(20),
+    ref_id      bigint,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_point_ledger_member ON point_ledger(member_id, created_at DESC);
+
+-- 자동결제 요청: 승인 대기 5분 만료 (5.1, 5.3)
+CREATE TABLE IF NOT EXISTS auto_payment_request (
+    id              bigserial PRIMARY KEY,
+    order_id        bigint NOT NULL REFERENCES orders(id),
+    restaurant_id   bigint NOT NULL REFERENCES restaurant(id),
+    member_id       bigint NOT NULL REFERENCES member(id),
+    amount          bigint NOT NULL CHECK (amount > 0),
+    point_amount    bigint NOT NULL DEFAULT 0 CHECK (point_amount >= 0),
+    card_amount     bigint NOT NULL CHECK (card_amount >= 0),
+    status          varchar(20) NOT NULL CHECK (status IN
+        ('PENDING_APPROVAL','CHARGING','PAID','DECLINED','EXPIRED','CANCELED','FAILED','REFUNDED')),
+    payment_id      bigint,
+    billing_key_id  bigint,
+    fail_reason     varchar(200),
+    expires_at      timestamptz NOT NULL,
+    decided_at      timestamptz,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_autopay_pending ON auto_payment_request(order_id)
+    WHERE status IN ('PENDING_APPROVAL','CHARGING');
+CREATE INDEX IF NOT EXISTS idx_autopay_expire ON auto_payment_request(expires_at) WHERE status = 'PENDING_APPROVAL';
+CREATE INDEX IF NOT EXISTS idx_autopay_member ON auto_payment_request(member_id, created_at DESC);
+
+-- 가짜 PG의 빌링키 장부 (외부 시스템 흉내)
+CREATE TABLE IF NOT EXISTS fake_pg_billing_key (
+    id              bigserial PRIMARY KEY,
+    billing_key     varchar(64) NOT NULL UNIQUE,
+    card_label      varchar(50) NOT NULL,
+    always_decline  boolean NOT NULL DEFAULT false,   -- 한도 초과 카드 흉내
+    status          varchar(10) NOT NULL DEFAULT 'ISSUED' CHECK (status IN ('ISSUED','DELETED'))
 );
 
 -- 가짜 PG의 자체 장부 (외부 시스템 흉내)

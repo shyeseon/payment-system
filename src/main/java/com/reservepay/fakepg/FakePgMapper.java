@@ -31,6 +31,20 @@ public interface FakePgMapper {
             """)
     int cancel(@Param("paymentKey") String paymentKey, @Param("cancelAmount") long cancelAmount);
 
+    // ---- 빌링키 장부 (2단계) ----
+
+    record FakeBillingKey(Long id, String billingKey, String cardLabel, Boolean alwaysDecline, String status) {}
+
+    @Select("""
+            INSERT INTO fake_pg_billing_key(billing_key, card_label, always_decline)
+            VALUES (#{billingKey}, #{cardLabel}, #{alwaysDecline}) RETURNING id
+            """)
+    Long insertBillingKey(@Param("billingKey") String billingKey, @Param("cardLabel") String cardLabel,
+                          @Param("alwaysDecline") boolean alwaysDecline);
+
+    @Select("SELECT * FROM fake_pg_billing_key WHERE billing_key = #{billingKey}")
+    FakeBillingKey findBillingKey(String billingKey);
+
     /** 가짜 PG가 정산 내역을 만든다 — 설계서 9.4, 16.3 */
     @Select("""
             INSERT INTO pg_settlement_record(pg_channel, record_type, pg_tx_id, payment_key, amount, settled_date)

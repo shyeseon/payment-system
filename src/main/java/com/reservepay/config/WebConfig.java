@@ -5,10 +5,13 @@ import com.reservepay.common.ErrorCode;
 import com.reservepay.member.Member;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.encrypt.Encryptors;
+import org.springframework.security.crypto.encrypt.TextEncryptor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
@@ -21,6 +24,13 @@ public class WebConfig implements WebMvcConfigurer {
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
+    }
+
+    /** 빌링키 암호화(AES-GCM) — 설계서 5.2, 13.8. 키는 환경변수로 주입, 기본값은 로컬 데모용 */
+    @Bean
+    public TextEncryptor textEncryptor(@Value("${reservepay.crypto.password}") String password,
+                                       @Value("${reservepay.crypto.salt}") String saltHex) {
+        return Encryptors.delux(password, saltHex);
     }
 
     @Override

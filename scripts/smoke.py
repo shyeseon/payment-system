@@ -2,8 +2,10 @@
 """전체 흐름 스모크 테스트.
 
 사용: docker compose up -d 후  python3 scripts/smoke.py
-검증: 예약→결제→확정, 멱등성, 방문 확정 전액 환불, 노쇼 위약금, 늦은 취소 부분 환불,
+검증(1단계): 예약→결제→확정, 멱등성, 방문 확정 전액 환불, 노쇼 위약금, 늦은 취소 부분 환불,
       동시 예약(초과 예약 방지), 대사, 지급, 잔액 대사
+검증(2단계): 결제 비밀번호·일회용 인증 토큰, 카드(빌링키) 등록, 매장 자동결제 승인/거절/실패/환불,
+      포인트 적립·혼합 결제·복구, 5회 실패 잠금과 해제
 """
 import concurrent.futures
 import datetime
@@ -59,12 +61,31 @@ class Client:
         return body
 
 
+def auth_token(client, target_type, target_id, amount):
+    """결제 인증: 결제 비밀번호로 일회용 확인 토큰 발급 (13.5)"""
+    st, r = client.call("POST", "/api/v1/payment-auth/confirmations",
+                        {"password": "123456", "targetType": target_type,
+                         "targetId": target_id, "amount": amount})
+    assert st == 200, f"payment auth failed: {r}"
+    return r["confirmationToken"]
+
+
+def confirm_payment(client, order_id, amount):
+    tok = auth_token(client, "ORDER", order_id, amount)
+    return client.call("POST", f"/api/v1/orders/{order_id}/confirm-payment", {"confirmationToken": tok})
+
+
 def main():
     customer, owner1, owner2, admin = Client(), Client(), Client(), Client()
     customer.login("customer@demo.io")
     owner1.login("owner1@demo.io")
     owner2.login("owner2@demo.io")
     admin.login("admin@demo.io")
+
+    # 결제 비밀번호 준비 (이미 있으면 같은 값으로 변경)
+    st, r = customer.call("PUT", "/api/v1/members/pay-password",
+                          {"password": "123456", "currentPassword": "123456"})
+    assert st == 200, f"pay-password setup failed: {r}"
     today = datetime.datetime.now(KST).date()
     tomorrow = (today + datetime.timedelta(days=1)).isoformat()
 
@@ -87,10 +108,12 @@ def main():
     check("멱등성: 같은 키는 같은 주문", dup["orderId"] == order["orderId"], dup)
 
     customer.call("POST", "/fakepg/checkout", {"paymentKey": order["paymentKey"], "amount": deposit})
-    _, confirm = customer.call("POST", f"/api/v1/orders/{order['orderId']}/confirm-payment")
+    st, noauth = customer.call("POST", f"/api/v1/orders/{order['orderId']}/confirm-payment", expect_error=True)
+    check("인증 토큰 없는 확정 차단", st == 401 and noauth.get("code") == "PAY-3006", noauth)
+    _, confirm = confirm_payment(customer, order["orderId"], deposit)
     check("결제 확정 → 예약 확정", confirm["orderStatus"] == "CONFIRMED", confirm)
     _, confirm2 = customer.call("POST", f"/api/v1/orders/{order['orderId']}/confirm-payment")
-    check("확정 재요청 멱등", confirm2["orderStatus"] == "CONFIRMED")
+    check("확정 재요청 멱등(재인증 불필요)", confirm2["orderStatus"] == "CONFIRMED")
 
     print("== 방문 확정 → 전액 환불 ==")
     status, visit = owner1.call("POST", f"/api/v1/owner/orders/{order['orderId']}/visit")
@@ -103,7 +126,7 @@ def main():
     _, o2 = customer.call("POST", "/api/v1/orders",
                           {"slotId": slot["slotId"], "headcount": 1, "idempotencyKey": str(uuid.uuid4()), "method": "CARD"})
     customer.call("POST", "/fakepg/checkout", {"paymentKey": o2["paymentKey"], "amount": o2["depositAmount"]})
-    customer.call("POST", f"/api/v1/orders/{o2['orderId']}/confirm-payment")
+    confirm_payment(customer, o2["orderId"], o2["depositAmount"])
     status, noshow = owner1.call("POST", f"/api/v1/owner/orders/{o2['orderId']}/noshow")
     check("노쇼 확정", status == 200 and noshow["status"] == "NO_SHOW", noshow)
     _, stl = owner1.call("GET", f"/api/v1/owner/settlements?from={today}&to={today}")
@@ -115,7 +138,7 @@ def main():
     _, o3 = customer.call("POST", "/api/v1/orders",
                           {"slotId": slot["slotId"], "headcount": 2, "idempotencyKey": str(uuid.uuid4()), "method": "CARD"})
     customer.call("POST", "/fakepg/checkout", {"paymentKey": o3["paymentKey"], "amount": o3["depositAmount"]})
-    customer.call("POST", f"/api/v1/orders/{o3['orderId']}/confirm-payment")
+    confirm_payment(customer, o3["orderId"], o3["depositAmount"])
     _, cancel = customer.call("POST", f"/api/v1/orders/{o3['orderId']}/cancel", {"refundKey": "c-" + str(o3["orderId"])})
     check("50% 환불", cancel["refundAmount"] == o3["depositAmount"] // 2, cancel)
     check("나머지는 위약금", cancel["penalty"] == o3["depositAmount"] - cancel["refundAmount"], cancel)
@@ -126,8 +149,13 @@ def main():
     print("== 결제창 실패/타인 접근 ==")
     _, o4 = customer.call("POST", "/api/v1/orders",
                           {"slotId": slot["slotId"], "headcount": 1, "idempotencyKey": str(uuid.uuid4()), "method": "CARD"})
-    status, conf_fail = customer.call("POST", f"/api/v1/orders/{o4['orderId']}/confirm-payment", expect_error=True)
+    tok4 = auth_token(customer, "ORDER", o4["orderId"], o4["depositAmount"])
+    status, conf_fail = customer.call("POST", f"/api/v1/orders/{o4['orderId']}/confirm-payment",
+                                      {"confirmationToken": tok4}, expect_error=True)
     check("미결제 확정 요청 → 확인 중(202)", status == 202 and conf_fail.get("code") == "PAY-3003", conf_fail)
+    status, reuse = customer.call("POST", f"/api/v1/orders/{o4['orderId']}/confirm-payment",
+                                  {"confirmationToken": tok4}, expect_error=True)
+    check("확인 중 재확인은 토큰 불필요(202 유지)", status == 202 and reuse.get("code") == "PAY-3003", reuse)
     status, _ = owner2.call("POST", f"/api/v1/owner/orders/{o2['orderId']}/visit", expect_error=True)
     check("남의 식당 주문 확정 차단", status == 404)
     status, _ = Client().call("GET", "/api/v1/orders/my", expect_error=True)
@@ -164,6 +192,104 @@ def main():
     left = next(s for s in slots3 if s["slotId"] == slot2["slotId"])["remainingSeats"]
     check(f"성공 수 = 잔여 좌석 수 ({success}/{remaining})", success == remaining and left == 0,
           f"success={success} remaining_before={remaining} after={left}")
+
+    print("== 매장 자동결제: 카드 등록 + 승인 ==")
+    _, bk = customer.call("POST", "/fakepg/issue-billing-key", {"cardLabel": "스모크카드"})
+    _, reg = customer.call("POST", "/api/v1/billing-keys",
+                           {"billingKey": bk["billingKey"], "cardLabel": "스모크카드"})
+    check("카드(빌링키) 등록", "billingKeyId" in reg, reg)
+    customer.call("POST", "/api/v1/push/subscriptions",
+                  {"endpoint": "smoke-" + str(uuid.uuid4()), "subscriptionJson": "{}"})
+
+    def autopay_order():
+        _, o = customer.call("POST", "/api/v1/orders",
+                             {"slotId": slot["slotId"], "headcount": 1,
+                              "idempotencyKey": str(uuid.uuid4()), "method": "CARD", "autoPay": True})
+        customer.call("POST", "/fakepg/checkout", {"paymentKey": o["paymentKey"], "amount": o["depositAmount"]})
+        confirm_payment(customer, o["orderId"], o["depositAmount"])
+        return o["orderId"]
+
+    ao1 = autopay_order()
+    _, apr1 = owner1.call("POST", "/api/v1/owner/auto-payments", {"orderId": ao1, "amount": 30000})
+    check("결제 요청 생성(승인 대기)", apr1["status"] == "PENDING_APPROVAL", apr1)
+    st, dup_req = owner1.call("POST", "/api/v1/owner/auto-payments",
+                              {"orderId": ao1, "amount": 30000}, expect_error=True)
+    check("같은 주문 중복 요청 차단", st == 409 and dup_req.get("code") == "RSV-2002", dup_req)
+    _, my_reqs = customer.call("GET", "/api/v1/auto-payments")
+    check("승인 대기가 고객 화면에 표시", any(r["id"] == apr1["requestId"]
+                                   and r["status"] == "PENDING_APPROVAL" for r in my_reqs))
+    st, bad_pw = customer.call("POST", "/api/v1/payment-auth/confirmations",
+                               {"password": "000000", "targetType": "AUTO_PAY",
+                                "targetId": apr1["requestId"], "amount": 30000}, expect_error=True)
+    check("결제 비밀번호 오류", st == 401 and bad_pw.get("code") == "MEM-1003", bad_pw)
+    st, no_tok = customer.call("POST", f"/api/v1/auto-payments/{apr1['requestId']}/approve",
+                               {"pointAmount": 0}, expect_error=True)
+    check("인증 없는 승인 차단", st == 401 and no_tok.get("code") == "PAY-3006", no_tok)
+    tok = auth_token(customer, "AUTO_PAY", apr1["requestId"], 30000)
+    _, ap1 = customer.call("POST", f"/api/v1/auto-payments/{apr1['requestId']}/approve",
+                           {"pointAmount": 0, "confirmationToken": tok})
+    check("자동결제 승인 → 결제 완료", ap1["status"] == "PAID" and ap1["cardAmount"] == 30000, ap1)
+    _, pts = customer.call("GET", "/api/v1/points")
+    check("포인트 1% 적립", pts["available"] == 300, pts)
+    _, stl2 = owner1.call("GET", f"/api/v1/owner/settlements?from={today}&to={today}")
+    ap_entry = next((l for l in stl2["ledgers"] if l["orderId"] == ao1 and l["entryType"] == "AUTO_PAYMENT"), None)
+    check("자동결제 원장: 금액 − 수수료 3%", ap_entry and ap_entry["net"] == 30000 - 900, ap_entry)
+
+    print("== 혼합 결제(포인트+카드) + 환불 ==")
+    ao2 = autopay_order()
+    _, apr2 = owner1.call("POST", "/api/v1/owner/auto-payments", {"orderId": ao2, "amount": 10000})
+    tok = auth_token(customer, "AUTO_PAY", apr2["requestId"], 10000)
+    _, ap2 = customer.call("POST", f"/api/v1/auto-payments/{apr2['requestId']}/approve",
+                           {"pointAmount": 300, "confirmationToken": tok})
+    check("혼합 결제: 포인트 300 + 카드 9700", ap2["pointAmount"] == 300 and ap2["cardAmount"] == 9700, ap2)
+    _, pts2 = customer.call("GET", "/api/v1/points")
+    check("포인트 차감 후 적립(1%)", pts2["available"] == 100, pts2)
+    _, rf = owner1.call("POST", f"/api/v1/owner/auto-payments/{apr2['requestId']}/refund")
+    check("자동결제 전액 환불", rf["status"] == "REFUNDED", rf)
+    _, pts3 = customer.call("GET", "/api/v1/points")
+    check("환불 시 포인트 복구 + 적립 회수", pts3["available"] == 300, pts3)
+    _, ao2_detail = customer.call("GET", f"/api/v1/orders/{ao2}")
+    check("카드분 9700원 환불 완료", any(r["amount"] == 9700 and r["status"] == "DONE"
+                                 for r in ao2_detail["refunds"]), ao2_detail["refunds"])
+
+    print("== 카드 거절 / 고객 거절 ==")
+    _, bad_bk = customer.call("POST", "/fakepg/issue-billing-key",
+                              {"cardLabel": "한도초과카드", "simulate": "DECLINE"})
+    customer.call("POST", "/api/v1/billing-keys", {"billingKey": bad_bk["billingKey"], "cardLabel": "한도초과카드"})
+    _, apr3 = owner1.call("POST", "/api/v1/owner/auto-payments", {"orderId": ao2, "amount": 5000})
+    tok = auth_token(customer, "AUTO_PAY", apr3["requestId"], 5000)
+    st, ap3 = customer.call("POST", f"/api/v1/auto-payments/{apr3['requestId']}/approve",
+                            {"pointAmount": 100, "confirmationToken": tok}, expect_error=True)
+    check("카드 거절 → 결제 실패", st == 402 and ap3.get("code") == "PAY-3008", ap3)
+    _, pts4 = customer.call("GET", "/api/v1/points")
+    check("실패 시 예약 포인트 해제", pts4["available"] == 300, pts4)
+    _, cards = customer.call("GET", "/api/v1/billing-keys")
+    check("실패 카드 차단 표시", any(c["status"] == "BLOCKED" for c in cards), cards)
+    st, blocked = owner1.call("POST", "/api/v1/owner/auto-payments",
+                              {"orderId": ao2, "amount": 5000}, expect_error=True)
+    check("카드 교체 전 자동결제 차단", st == 409 and blocked.get("code") == "RSV-2006", blocked)
+    _, bk2 = customer.call("POST", "/fakepg/issue-billing-key", {"cardLabel": "새카드"})
+    customer.call("POST", "/api/v1/billing-keys", {"billingKey": bk2["billingKey"], "cardLabel": "새카드"})
+    _, apr4 = owner1.call("POST", "/api/v1/owner/auto-payments", {"orderId": ao1, "amount": 7000})
+    _, dec = customer.call("POST", f"/api/v1/auto-payments/{apr4['requestId']}/decline")
+    check("고객 거절 → 요청 취소", dec["status"] == "DECLINED", dec)
+
+    print("== 결제 비밀번호 5회 실패 잠금 ==")
+    last = None
+    for _ in range(5):
+        st, last = customer.call("POST", "/api/v1/payment-auth/confirmations",
+                                 {"password": "999999", "targetType": "ORDER",
+                                  "targetId": 1, "amount": 1}, expect_error=True)
+    check("5회 실패 → 잠금", last.get("code") == "MEM-1004", last)
+    st, locked = customer.call("POST", "/api/v1/payment-auth/confirmations",
+                               {"password": "123456", "targetType": "ORDER",
+                                "targetId": 1, "amount": 1}, expect_error=True)
+    check("잠긴 뒤에는 올바른 비밀번호도 거절", st == 403 and locked.get("code") == "MEM-1004", locked)
+    _, unlock = admin.call("POST", "/api/v1/admin/members/2/pay-password/unlock")  # 시드 순서상 고객 ID = 2
+    check("운영자 잠금 해제", unlock.get("result") == "OK", unlock)
+    st, _ = customer.call("POST", "/api/v1/payment-auth/confirmations",
+                          {"password": "123456", "targetType": "ORDER", "targetId": 1, "amount": 1})
+    check("해제 후 인증 성공", st == 200)
 
     print("== 대사 / 지급 / 잔액 ==")
     _, recon = admin.call("POST", f"/api/v1/admin/batch/recon?date={today}")

@@ -5,7 +5,7 @@ import java.time.Instant;
 public record Order(Long id, Long memberId, Long restaurantId, Long seatSlotId, Instant slotAt,
                     Integer headcount, Long depositAmount, Integer feeRateBps, String refundRule,
                     String status, String idempotencyKey, Instant holdExpiresAt, String confirmedBy,
-                    Instant createdAt, Instant updatedAt) {
+                    Boolean autoPay, Instant createdAt, Instant updatedAt) {
 
     public static final String PENDING_PAYMENT = "PENDING_PAYMENT";
     public static final String CONFIRMED = "CONFIRMED";
