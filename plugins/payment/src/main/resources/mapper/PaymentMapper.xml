@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.payment.mapper.PaymentMapper">
+
+    <sql id="paymentColumns">
+        id, payment_key, order_id, kind, method, amount, remaining_cancelable, status, pg_channel, pg_tx_id,
+        approved_at, capture_date, confirming_reason, confirm_deadline, next_requery_at, requery_count,
+        raw_response, created_at, updated_at, pg_payment_key
+    </sql>
+
+    <select id="insert" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO payment(payment_key, order_id, kind, method, amount, remaining_cancelable, status, pg_channel)
+        VALUES (#{paymentKey}, #{orderId}, 'DEPOSIT', #{method}, #{amount}, #{amount}, 'PENDING', #{pgChannel})
+        RETURNING id
+    </select>
+
+    <select id="insertMealCharging" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO payment(payment_key, order_id, kind, method, amount, remaining_cancelable, status,
+                            pg_channel, confirming_reason, confirm_deadline, next_requery_at)
+        VALUES (#{paymentKey}, #{orderId}, 'MEAL', 'CARD', #{amount}, #{amount}, 'CONFIRMING',
+                #{pgChannel}, 'CHARGE_REQUESTED', #{deadline}, #{nextRequeryAt})
+        RETURNING id
+    </select>
+
+    <select id="findByKey" resultType="com.reservepay.payment.model.Payment">
+        SELECT <include refid="paymentColumns"/> FROM payment WHERE payment_key = #{paymentKey}
+    </select>
+
+    <select id="findById" resultType="com.reservepay.payment.model.Payment">
+        SELECT <include refid="paymentColumns"/> FROM payment WHERE id = #{id}
+    </select>
+
+    <select id="findByOrderId" resultType="com.reservepay.payment.model.Payment">
+        SELECT <include refid="paymentColumns"/> FROM payment WHERE order_id = #{orderId} ORDER BY id DESC
+    </select>
+
+    <update id="startConfirm">
+        UPDATE payment SET status = 'CONFIRMING', pg_payment_key = #{pgPaymentKey},
+               confirming_reason = 'CONFIRM_REQUESTED', confirm_deadline = #{deadline},
+               next_requery_at = #{nextRequeryAt}, updated_at = now()
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <update id="expirePending">
+        UPDATE payment SET status = 'FAILED', raw_response = '{"reason":"HOLD_EXPIRED"}'::jsonb, updated_at = now()
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <update id="requeryNow">
+        UPDATE payment SET next_requery_at = now()
+        WHERE id = #{id} AND status = 'CONFIRMING' AND next_requery_at IS NOT NULL
+    </update>
+
+    <update id="markApproved">
+        UPDATE payment SET status = 'APPROVED', pg_tx_id = #{pgTxId}, approved_at = now(),
+               pg_payment_key = coalesce(#{pgPaymentKey}, pg_payment_key),
+               capture_date = #{captureDate}, raw_response = #{raw}::jsonb,
+               confirming_reason = NULL, confirm_deadline = NULL, next_requery_at = NULL, updated_at = now()
+        WHERE id = #{id} AND status IN ('PENDING','CONFIRMING')
+    </update>
+
+    <update id="markFailed">
+        UPDATE payment SET status = 'FAILED', raw_response = #{raw}::jsonb, updated_at = now()
+        WHERE id = #{id} AND status IN ('PENDING','CONFIRMING')
+    </update>
+
+    <update id="markConfirming">
+        UPDATE payment SET status = 'CONFIRMING', confirming_reason = #{reason},
+               confirm_deadline = COALESCE(confirm_deadline, #{deadline}),
+               next_requery_at = #{nextRequeryAt}, requery_count = requery_count + 1, updated_at = now()
+        WHERE id = #{id} AND status IN ('PENDING','CONFIRMING')
+    </update>
+
+    <update id="stopRequery">
+        UPDATE payment SET next_requery_at = NULL, updated_at = now() WHERE id = #{id} AND status = 'CONFIRMING'
+    </update>
+
+    <update id="applyCancel">
+        UPDATE payment SET remaining_cancelable = remaining_cancelable - #{amount},
+               status = CASE WHEN remaining_cancelable - #{amount} &lt;= 0 THEN 'CANCELED' ELSE 'PARTIAL_CANCELED' END,
+               updated_at = now()
+        WHERE id = #{id} AND status IN ('APPROVED','PARTIAL_CANCELED') AND remaining_cancelable >= #{amount}
+    </update>
+
+    <select id="findRequeryDue" resultType="com.reservepay.payment.model.Payment">
+        SELECT <include refid="paymentColumns"/> FROM payment
+        WHERE kind = #{kind} AND status = 'CONFIRMING' AND next_requery_at &lt;= now()
+        ORDER BY next_requery_at LIMIT 50
+    </select>
+
+    <select id="findApprovedOn" resultType="com.reservepay.contracts.PaymentRecords$Entry">
+        SELECT id AS payment_id, payment_key, pg_tx_id, amount FROM payment
+        WHERE status IN ('APPROVED','PARTIAL_CANCELED','CANCELED') AND capture_date = #{date}
+    </select>
+
+    <select id="totalApprovedUntil" resultType="long">
+        SELECT coalesce(sum(amount),0) FROM payment
+        WHERE capture_date &lt;= #{date} AND status IN ('APPROVED','PARTIAL_CANCELED','CANCELED')
+    </select>
+
+</mapper>

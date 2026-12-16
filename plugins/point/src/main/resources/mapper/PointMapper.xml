@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.point.mapper.PointMapper">
+
+    <sql id="pointBalanceColumns">
+        member_id, balance, reserved
+    </sql>
+
+    <sql id="pointEntryColumns">
+        id, member_id, kind, amount, ref_type, ref_id, created_at
+    </sql>
+
+    <select id="find" resultType="com.reservepay.point.model.PointBalance">
+        SELECT <include refid="pointBalanceColumns"/> FROM point_balance WHERE member_id = #{memberId}
+    </select>
+
+    <update id="reserve">
+        UPDATE point_balance SET reserved = reserved + #{amount}
+        WHERE member_id = #{memberId} AND balance - reserved >= #{amount}
+    </update>
+
+    <update id="release">
+        UPDATE point_balance SET reserved = reserved - #{amount}
+        WHERE member_id = #{memberId} AND reserved >= #{amount}
+    </update>
+
+    <update id="confirmUse">
+        UPDATE point_balance SET balance = balance - #{amount}, reserved = reserved - #{amount}
+        WHERE member_id = #{memberId} AND reserved >= #{amount} AND balance >= #{amount}
+    </update>
+
+    <insert id="add">
+        INSERT INTO point_balance(member_id, balance) VALUES (#{memberId}, #{amount})
+        ON CONFLICT (member_id) DO UPDATE SET balance = point_balance.balance + #{amount}
+    </insert>
+
+    <update id="deduct">
+        UPDATE point_balance SET balance = balance - #{amount}
+        WHERE member_id = #{memberId} AND balance - reserved >= #{amount}
+    </update>
+
+    <insert id="insertLedger">
+        INSERT INTO point_ledger(member_id, kind, amount, ref_type, ref_id)
+        VALUES (#{memberId}, #{kind}, #{amount}, #{refType}, #{refId})
+    </insert>
+
+    <select id="findLedger" resultType="com.reservepay.point.model.PointEntry">
+        SELECT <include refid="pointEntryColumns"/> FROM point_ledger
+        WHERE member_id = #{memberId}
+        ORDER BY id DESC LIMIT 50
+    </select>
+
+    <select id="pointInUntil" resultType="long">
+        SELECT coalesce(sum(CASE kind WHEN 'USE' THEN amount WHEN 'RESTORE' THEN -amount ELSE 0 END), 0)
+        FROM point_ledger WHERE (created_at AT TIME ZONE 'Asia/Seoul')::date &lt;= #{date}
+    </select>
+
+</mapper>

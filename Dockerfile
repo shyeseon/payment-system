@@ -4,14 +4,16 @@ WORKDIR /app
 COPY gradlew ./
 COPY gradle gradle
 COPY build.gradle settings.gradle ./
-# 의존성 레이어 캐시 (실패해도 다음 단계에서 받음)
-RUN ./gradlew --no-daemon dependencies > /dev/null 2>&1 || true
-COPY src src
-RUN ./gradlew --no-daemon bootJar -x test
+COPY core core
+COPY contracts contracts
+COPY plugins plugins
+COPY app app
+# 내려받은 의존성은 캐시에 남겨 다음 빌드에서 다시 씀
+RUN --mount=type=cache,target=/root/.gradle sh ./gradlew --no-daemon :app:bootJar
 
 # 실행 단계
 FROM eclipse-temurin:27-jre
 WORKDIR /app
-COPY --from=build /app/build/libs/*.jar app.jar
+COPY --from=build /app/app/build/libs/*.jar app.jar
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

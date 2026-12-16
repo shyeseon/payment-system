@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.autopay.mapper.AutoPayMapper">
+
+    <sql id="autoPayRequestColumns">
+        id, order_id, restaurant_id, member_id, amount, point_amount, card_amount, status, payment_id,
+        billing_key_id, fail_reason, expires_at, decided_at, created_at, updated_at
+    </sql>
+
+    <select id="insert" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO auto_payment_request(order_id, restaurant_id, member_id, amount, card_amount,
+                                         status, billing_key_id, expires_at)
+        VALUES (#{orderId}, #{restaurantId}, #{memberId}, #{amount}, #{amount},
+                'PENDING_APPROVAL', #{billingKeyId}, #{expiresAt})
+        RETURNING id
+    </select>
+
+    <select id="findById" resultType="com.reservepay.autopay.model.AutoPayRequest">
+        SELECT <include refid="autoPayRequestColumns"/> FROM auto_payment_request WHERE id = #{id}
+    </select>
+
+    <select id="findByMember" resultType="com.reservepay.autopay.model.AutoPayRequest">
+        SELECT <include refid="autoPayRequestColumns"/> FROM auto_payment_request
+        WHERE member_id = #{memberId}
+        ORDER BY id DESC LIMIT 50
+    </select>
+
+    <select id="findByRestaurant" resultType="com.reservepay.autopay.model.AutoPayRequest">
+        SELECT <include refid="autoPayRequestColumns"/> FROM auto_payment_request
+        WHERE restaurant_id = #{restaurantId}
+        ORDER BY id DESC LIMIT 100
+    </select>
+
+    <update id="transition">
+        UPDATE auto_payment_request SET status = #{to}, decided_at = now(), updated_at = now()
+        WHERE id = #{id} AND status = #{from}
+    </update>
+
+    <update id="startCharge">
+        UPDATE auto_payment_request SET status = 'CHARGING', point_amount = #{pointAmount},
+               card_amount = #{cardAmount}, payment_id = #{paymentId}, billing_key_id = #{billingKeyId},
+               decided_at = now(), updated_at = now()
+        WHERE id = #{id} AND status = 'PENDING_APPROVAL'
+    </update>
+
+    <select id="findByPaymentId" resultType="com.reservepay.autopay.model.AutoPayRequest">
+        SELECT <include refid="autoPayRequestColumns"/> FROM auto_payment_request WHERE payment_id = #{paymentId}
+    </select>
+
+    <update id="markFailed">
+        UPDATE auto_payment_request SET status = 'FAILED', fail_reason = #{reason}, decided_at = now(), updated_at = now()
+        WHERE id = #{id} AND status = 'CHARGING'
+    </update>
+
+    <select id="expireDue" resultType="com.reservepay.autopay.model.AutoPayRequest" affectData="true" flushCache="true">
+        UPDATE auto_payment_request SET status = 'EXPIRED', decided_at = now(), updated_at = now()
+        WHERE status = 'PENDING_APPROVAL' AND expires_at &lt; now()
+        RETURNING <include refid="autoPayRequestColumns"/>
+    </select>
+
+</mapper>

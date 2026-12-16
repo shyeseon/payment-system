@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.operation.mapper.OperationMapper">
+
+    <sql id="manualReviewColumns">
+        id, kind, ref_type, ref_id, reason, status, action_note, resolved_by, created_at, resolved_at
+    </sql>
+
+    <insert id="insertHistory">
+        INSERT INTO transaction_history(order_id, payment_id, event, from_status, to_status, actor, detail)
+        VALUES (#{orderId}, #{paymentId}, #{event}, #{fromStatus}, #{toStatus}, #{actor}, #{detail})
+    </insert>
+
+    <insert id="insertAudit">
+        INSERT INTO audit_log(actor_member_id, action, target_type, target_id, detail)
+        VALUES (#{actorMemberId}, #{action}, #{targetType}, #{targetId}, #{detail})
+    </insert>
+
+    <insert id="insertManualReview">
+        INSERT INTO manual_review_queue(kind, ref_type, ref_id, reason, status)
+        VALUES (#{kind}, #{refType}, #{refId}, #{reason}, 'OPEN')
+    </insert>
+
+    <select id="findManualReviews" resultType="com.reservepay.operation.model.ManualReview">
+        SELECT <include refid="manualReviewColumns"/> FROM manual_review_queue
+        WHERE status = #{status}
+        ORDER BY created_at
+    </select>
+
+    <update id="resolveManualReview">
+        UPDATE manual_review_queue SET status = 'RESOLVED', action_note = #{note}, resolved_by = #{resolvedBy},
+               resolved_at = now()
+        WHERE id = #{id} AND status = 'OPEN'
+    </update>
+
+</mapper>

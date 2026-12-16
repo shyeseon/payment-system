@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.payment.mapper.PaymentEventMapper">
+
+    <select id="insert" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO payment_event(webhook_message_id, payment_key, event_type, body)
+        VALUES (#{messageId}, #{paymentKey}, #{eventType}, #{body}::jsonb) RETURNING id
+    </select>
+
+    <select id="findUnprocessed" resultType="com.reservepay.payment.model.PendingEvent">
+        SELECT id, payment_key, event_type FROM payment_event WHERE processed = false ORDER BY received_at LIMIT 50
+    </select>
+
+    <update id="markProcessed">
+        UPDATE payment_event SET processed = true WHERE id = #{id}
+    </update>
+
+</mapper>

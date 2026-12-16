@@ -1,1 +1,6 @@
 rootProject.name = 'reservepay'
+
+include 'core', 'contracts', 'app'
+
+// plugins 아래 폴더는 모두 모듈이 된다. 실제로 사용할 플러그인은 app/build.gradle에서 고른다
+file('plugins').eachDir { include "plugins:${it.name}" }

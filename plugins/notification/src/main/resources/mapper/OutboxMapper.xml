@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.notification.mapper.OutboxMapper">
+
+    <sql id="notificationColumns">
+        id, member_id, channel, title, body, status, link, created_at
+    </sql>
+
+    <insert id="insertNotification">
+        INSERT INTO notification_outbox(member_id, title, body, link) VALUES (#{memberId}, #{title}, #{body}, #{link})
+    </insert>
+
+    <select id="findPendingNotifications" resultType="com.reservepay.notification.model.Notification">
+        SELECT <include refid="notificationColumns"/> FROM notification_outbox
+        WHERE status = 'PENDING'
+        ORDER BY id LIMIT 100
+    </select>
+
+    <update id="markNotificationSent">
+        UPDATE notification_outbox SET status = 'SENT' WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+</mapper>

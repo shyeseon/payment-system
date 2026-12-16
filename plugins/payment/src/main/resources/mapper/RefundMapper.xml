@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.payment.mapper.RefundMapper">
+
+    <sql id="refundRequestColumns">
+        id, order_id, payment_id, refund_key, amount, reason, status, retry_count, next_retry_at, done_at,
+        created_at
+    </sql>
+
+    <select id="insert" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO refund_request(order_id, payment_id, refund_key, amount, reason, status)
+        VALUES (#{orderId}, #{paymentId}, #{refundKey}, #{amount}, #{reason}, 'REQUESTED')
+        RETURNING id
+    </select>
+
+    <select id="findById" resultType="com.reservepay.payment.model.RefundRequest">
+        SELECT <include refid="refundRequestColumns"/> FROM refund_request WHERE id = #{id}
+    </select>
+
+    <select id="findByKey" resultType="com.reservepay.payment.model.RefundRequest">
+        SELECT <include refid="refundRequestColumns"/> FROM refund_request
+        WHERE order_id = #{orderId} AND refund_key = #{refundKey}
+    </select>
+
+    <select id="findByOrder" resultType="com.reservepay.payment.model.RefundRequest">
+        SELECT <include refid="refundRequestColumns"/> FROM refund_request
+        WHERE order_id = #{orderId}
+        ORDER BY id DESC
+    </select>
+
+    <update id="markDone">
+        UPDATE refund_request SET status = 'DONE', done_at = now()
+        WHERE id = #{id} AND status IN ('REQUESTED','RETRY_WAIT')
+    </update>
+
+    <update id="markRetryWait">
+        UPDATE refund_request SET status = 'RETRY_WAIT', retry_count = retry_count + 1, next_retry_at = #{nextRetryAt}
+        WHERE id = #{id} AND status IN ('REQUESTED','RETRY_WAIT')
+    </update>
+
+    <update id="markFailed">
+        UPDATE refund_request SET status = 'FAILED' WHERE id = #{id} AND status IN ('REQUESTED','RETRY_WAIT')
+    </update>
+
+    <select id="findRetryDue" resultType="com.reservepay.payment.model.RefundRequest">
+        SELECT <include refid="refundRequestColumns"/> FROM refund_request
+        WHERE (status = 'RETRY_WAIT' AND next_retry_at &lt;= now())
+           OR (status = 'REQUESTED' AND created_at &lt; now() - interval '2 minutes')
+        ORDER BY coalesce(next_retry_at, created_at) LIMIT 50
+    </select>
+
+    <select id="findRefundsDoneOn" resultType="com.reservepay.contracts.PaymentRecords$Entry">
+        SELECT r.payment_id, p.payment_key, p.pg_tx_id, r.amount
+        FROM refund_request r JOIN payment p ON p.id = r.payment_id
+        WHERE r.status = 'DONE' AND (r.done_at AT TIME ZONE 'Asia/Seoul')::date = #{date}
+    </select>
+
+    <select id="totalRefundedUntil" resultType="long">
+        SELECT coalesce(sum(amount),0) FROM refund_request
+        WHERE status = 'DONE' AND (done_at AT TIME ZONE 'Asia/Seoul')::date &lt;= #{date}
+    </select>
+
+</mapper>

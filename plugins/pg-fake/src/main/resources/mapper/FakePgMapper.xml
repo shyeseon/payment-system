@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.pgfake.mapper.FakePgMapper">
+
+    <sql id="fakePgPaymentColumns">
+        id, pg_channel, pg_tx_id, payment_key, amount, canceled_amount, status, approved_at
+    </sql>
+
+    <sql id="fakeBillingKeyColumns">
+        id, billing_key, card_label, always_decline, status
+    </sql>
+
+    <select id="authenticate" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO fake_pg_payment(pg_channel, pg_tx_id, payment_key, amount, status)
+        VALUES (#{pgChannel}, #{pgTxId}, #{paymentKey}, #{amount}, 'IN_PROGRESS') RETURNING id
+    </select>
+
+    <update id="confirm">
+        UPDATE fake_pg_payment SET status = 'APPROVED', approved_at = now()
+        WHERE payment_key = #{paymentKey} AND status = 'IN_PROGRESS'
+    </update>
+
+    <select id="findByPaymentKey" resultType="com.reservepay.pgfake.model.FakePgPayment">
+        SELECT <include refid="fakePgPaymentColumns"/> FROM fake_pg_payment WHERE payment_key = #{paymentKey}
+    </select>
+
+    <update id="cancel">
+        UPDATE fake_pg_payment
+        SET canceled_amount = canceled_amount + #{cancelAmount},
+            status = CASE WHEN canceled_amount + #{cancelAmount} >= amount THEN 'CANCELED' ELSE 'PARTIAL_CANCELED' END
+        WHERE payment_key = #{paymentKey} AND status IN ('APPROVED','PARTIAL_CANCELED')
+          AND canceled_amount + #{cancelAmount} &lt;= amount
+    </update>
+
+    <select id="insertBillingKey" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO fake_pg_billing_key(billing_key, card_label, always_decline)
+        VALUES (#{billingKey}, #{cardLabel}, #{alwaysDecline}) RETURNING id
+    </select>
+
+    <select id="findBillingKey" resultType="com.reservepay.pgfake.model.FakeBillingKey">
+        SELECT <include refid="fakeBillingKeyColumns"/> FROM fake_pg_billing_key WHERE billing_key = #{billingKey}
+    </select>
+
+</mapper>

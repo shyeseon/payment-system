@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.member.mapper.PayAuthMapper">
+
+    <sql id="payPasswordColumns">
+        member_id, password_hash, fail_count, locked, updated_at
+    </sql>
+
+    <select id="findPassword" resultType="com.reservepay.member.model.PayPassword">
+        SELECT <include refid="payPasswordColumns"/> FROM pay_password WHERE member_id = #{memberId}
+    </select>
+
+    <insert id="upsertPassword">
+        INSERT INTO pay_password(member_id, password_hash) VALUES (#{memberId}, #{hash})
+        ON CONFLICT (member_id) DO UPDATE SET password_hash = #{hash}, fail_count = 0, locked = false,
+            updated_at = now()
+    </insert>
+
+    <update id="increaseFail">
+        UPDATE pay_password SET fail_count = fail_count + 1, locked = (fail_count + 1 >= 5), updated_at = now()
+        WHERE member_id = #{memberId}
+    </update>
+
+    <update id="resetFail">
+        UPDATE pay_password SET fail_count = 0, updated_at = now() WHERE member_id = #{memberId}
+    </update>
+
+    <update id="unlock">
+        UPDATE pay_password SET fail_count = 0, locked = false, updated_at = now() WHERE member_id = #{memberId}
+    </update>
+
+    <insert id="insertConfirmation">
+        INSERT INTO payment_confirmation(member_id, target_type, target_id, amount, token_hash, method, expires_at)
+        VALUES (#{memberId}, #{targetType}, #{targetId}, #{amount}, #{tokenHash}, #{method}, #{expiresAt})
+    </insert>
+
+    <update id="consumeConfirmation">
+        UPDATE payment_confirmation SET used = true
+        WHERE token_hash = #{tokenHash} AND member_id = #{memberId} AND target_type = #{targetType}
+          AND target_id = #{targetId} AND amount = #{amount} AND used = false AND expires_at > now()
+    </update>
+
+    <delete id="deleteExpiredConfirmations">
+        DELETE FROM payment_confirmation WHERE expires_at &lt; now() - interval '1 day'
+    </delete>
+
+</mapper>

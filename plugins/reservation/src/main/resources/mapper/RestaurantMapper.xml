@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.reservation.mapper.RestaurantMapper">
+
+    <sql id="restaurantColumns">
+        id, owner_member_id, name, created_at
+    </sql>
+
+    <sql id="restaurantPolicyColumns">
+        id, restaurant_id, deposit_per_person, created_at
+    </sql>
+
+    <sql id="seatSlotColumns">
+        id, restaurant_id, slot_at, total_seats, reserved_count
+    </sql>
+
+    <select id="findAll" resultType="com.reservepay.reservation.model.Restaurant">
+        SELECT <include refid="restaurantColumns"/> FROM restaurant ORDER BY id
+    </select>
+
+    <select id="findById" resultType="com.reservepay.reservation.model.Restaurant">
+        SELECT <include refid="restaurantColumns"/> FROM restaurant WHERE id = #{id}
+    </select>
+
+    <select id="findByOwner" resultType="com.reservepay.reservation.model.Restaurant">
+        SELECT <include refid="restaurantColumns"/> FROM restaurant WHERE owner_member_id = #{ownerMemberId}
+    </select>
+
+    <select id="insert" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO restaurant(owner_member_id, name) VALUES (#{ownerMemberId}, #{name}) RETURNING id
+    </select>
+
+    <select id="findCurrentPolicy" resultType="com.reservepay.reservation.model.RestaurantPolicy">
+        SELECT <include refid="restaurantPolicyColumns"/> FROM restaurant_policy
+        WHERE restaurant_id = #{restaurantId}
+        ORDER BY created_at DESC, id DESC LIMIT 1
+    </select>
+
+    <select id="insertPolicy" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO restaurant_policy(restaurant_id, deposit_per_person) VALUES (#{restaurantId}, #{depositPerPerson}) RETURNING id
+    </select>
+
+    <select id="findSlots" resultType="com.reservepay.reservation.model.SeatSlot">
+        SELECT <include refid="seatSlotColumns"/> FROM seat_slot
+        WHERE restaurant_id = #{restaurantId} AND slot_at >= #{from} AND slot_at &lt; #{to}
+        ORDER BY slot_at
+    </select>
+
+    <select id="findSlotById" resultType="com.reservepay.reservation.model.SeatSlot">
+        SELECT <include refid="seatSlotColumns"/> FROM seat_slot WHERE id = #{id}
+    </select>
+
+    <select id="insertSlot" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO seat_slot(restaurant_id, slot_at, total_seats) VALUES (#{restaurantId}, #{slotAt}, #{totalSeats}) RETURNING id
+    </select>
+
+    <update id="holdSeats">
+        UPDATE seat_slot SET reserved_count = reserved_count + #{count}
+        WHERE id = #{slotId} AND reserved_count + #{count} &lt;= total_seats
+    </update>
+
+    <update id="releaseSeats">
+        UPDATE seat_slot SET reserved_count = reserved_count - #{count}
+        WHERE id = #{slotId} AND reserved_count - #{count} >= 0
+    </update>
+
+</mapper>

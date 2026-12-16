@@ -1,40 +1,53 @@
 plugins {
-	id 'java'
-	id 'org.springframework.boot' version '4.0.10'
-	id 'io.spring.dependency-management' version '1.1.7'
+	id 'org.springframework.boot' version '4.0.10' apply false
+	id 'io.spring.dependency-management' version '1.1.7' apply false
 }
 
-group = 'com.reservepay'
-version = '0.0.1-SNAPSHOT'
-
-java {
-	toolchain {
-		languageVersion = JavaLanguageVersion.of(27)
+subprojects {
+	if (path == ':plugins') {
+		return // 폴더 역할만 함
 	}
-}
+	apply plugin: 'java-library'
+	apply plugin: 'io.spring.dependency-management'
 
-repositories {
-	mavenCentral()
-}
+	group = 'com.reservepay'
+	version = '0.0.1-SNAPSHOT'
 
-dependencies {
-	implementation 'org.springframework.boot:spring-boot-starter-actuator'
-	implementation 'org.springframework.boot:spring-boot-starter-validation'
-	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
-	implementation 'org.mybatis.spring.boot:mybatis-spring-boot-starter:4.0.1'
-	implementation 'org.springframework.security:spring-security-crypto'
-	runtimeOnly 'org.postgresql:postgresql'
-	testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
-	testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
-	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
-	testImplementation 'org.mybatis.spring.boot:mybatis-spring-boot-starter-test:4.0.1'
-	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
+	java {
+		toolchain {
+			languageVersion = JavaLanguageVersion.of(27)
+		}
+	}
 
-tasks.withType(JavaCompile).configureEach {
-	options.compilerArgs << '-parameters'
-}
+	repositories {
+		mavenCentral()
+	}
 
-tasks.named('test') {
-	useJUnitPlatform()
+	dependencyManagement {
+		imports {
+			mavenBom org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES
+		}
+	}
+
+	dependencies {
+		testImplementation 'org.springframework.boot:spring-boot-starter-test'
+		testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+	}
+
+	// 플러그인은 core와 contracts에만 의존한다. 다른 플러그인을 쓰면 컴파일되지 않는다
+	if (path.startsWith(':plugins:')) {
+		dependencies {
+			implementation project(':core')
+			implementation project(':contracts')
+		}
+	}
+
+	tasks.withType(JavaCompile).configureEach {
+		options.compilerArgs << '-parameters'
+		options.encoding = 'UTF-8'
+	}
+
+	tasks.named('test') {
+		useJUnitPlatform()
+	}
 }

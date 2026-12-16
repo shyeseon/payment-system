@@ -1,0 +1,31 @@
+plugins {
+	id 'org.springframework.boot'
+}
+
+base {
+	archivesName = 'reservepay'
+}
+
+// 사용할 플러그인. 빼거나 넣을 때는 이 목록만 바꾼다
+dependencies {
+	implementation project(':core')
+
+	// 예약금 예약의 기본 구성
+	runtimeOnly project(':plugins:member')
+	runtimeOnly project(':plugins:reservation')
+	runtimeOnly project(':plugins:payment')
+	runtimeOnly project(':plugins:operation')
+
+	// 선택
+	runtimeOnly project(':plugins:autopay')
+	runtimeOnly project(':plugins:point')
+	runtimeOnly project(':plugins:settlement')
+	runtimeOnly project(':plugins:notification')
+
+	// PG. 실제로 켤 채널은 PG_CHANNELS로 고른다
+	runtimeOnly project(':plugins:pg-toss')
+	runtimeOnly project(':plugins:pg-fake')
+
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	runtimeOnly 'org.postgresql:postgresql'
+}

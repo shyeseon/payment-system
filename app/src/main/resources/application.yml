@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: reservepay
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/reservepay}
+    username: ${DB_USER:reservepay}
+    password: ${DB_PASSWORD:reservepay}
+  task:
+    scheduling:
+      pool:
+        size: 2
+
+mybatis:
+  mapper-locations: classpath*:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    jdbc-type-for-null: NULL
+    arg-name-based-constructor-auto-mapping: true   # record 생성자 매핑
+
+server:
+  port: 8080
+  error:
+    include-stacktrace: never
+
+reservepay:
+  pg:
+    channels: ${PG_CHANNELS:TOSS}   # 우선순위 순, 쉼표로 구분. TOSS | FAKE_A(테스트 전용, /fakepg 주소가 열림)
+  payout:
+    fail-rate: 0.05          # 가짜 이체 실패율 5%
+  fee-rate-bps: 300          # 수수료 3.0% (basis points)
+  seed: true                 # 기동 시 데모 데이터 생성
+  crypto:
+    password: ${CRYPTO_PASSWORD:local-demo-only}   # 빌링키 암호화 키 (운영은 환경변수 필수)
+    salt: ${CRYPTO_SALT:64656d6f}                  # hex 인코딩 salt
+
+logging:
+  level:
+    com.reservepay: info

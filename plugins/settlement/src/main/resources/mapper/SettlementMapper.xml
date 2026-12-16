@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.settlement.mapper.SettlementMapper">
+
+    <sql id="ledgerColumns">
+        id, restaurant_id, order_id, payment_id, entry_type, gross_amount, fee_amount, net_amount, event_date,
+        due_date, status, payout_id, created_at
+    </sql>
+
+    <sql id="payoutColumns">
+        id, restaurant_id, payout_date, amount, status, fail_reason, created_at
+    </sql>
+
+    <sql id="reconResultColumns">
+        id, recon_date, record_type, payment_key, pg_tx_id, status, detail, resolved, created_at
+    </sql>
+
+    <sql id="dailyBalanceColumns">
+        id, balance_date, prev_balance, paid_in, refunded, point_in, paid_out, fee_out, expected_balance,
+        actual_balance, matched, created_at
+    </sql>
+
+    <select id="insertLedger" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO settlement_ledger(restaurant_id, order_id, payment_id, entry_type, gross_amount,
+                                      fee_amount, net_amount, event_date, due_date, status)
+        VALUES (#{restaurantId}, #{orderId}, #{paymentId}, #{entryType}, #{gross}, #{fee}, #{net},
+                #{eventDate}, #{dueDate}, 'PENDING')
+        RETURNING id
+    </select>
+
+    <select id="findLedgers" resultType="com.reservepay.settlement.model.Ledger">
+        SELECT <include refid="ledgerColumns"/> FROM settlement_ledger
+        WHERE restaurant_id = #{restaurantId} AND event_date >= #{from} AND event_date &lt;= #{to}
+        ORDER BY event_date
+    </select>
+
+    <select id="findDuePending" resultType="com.reservepay.settlement.model.Ledger">
+        SELECT <include refid="ledgerColumns"/> FROM settlement_ledger
+        WHERE status = 'PENDING' AND due_date &lt;= #{date}
+        ORDER BY restaurant_id, id
+    </select>
+
+    <update id="markLedgersPaid">
+        UPDATE settlement_ledger SET status = 'PAID', payout_id = #{payoutId}
+        WHERE status = 'PENDING' AND id IN
+        <foreach item="id" collection="ids" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <update id="holdByPayment">
+        UPDATE settlement_ledger SET status = 'HOLD' WHERE payment_id = #{paymentId} AND status = 'PENDING'
+    </update>
+
+    <update id="unhold">
+        UPDATE settlement_ledger SET status = 'PENDING' WHERE id = #{id} AND status = 'HOLD'
+    </update>
+
+    <delete id="deletePendingByOrder">
+        DELETE FROM settlement_ledger WHERE order_id = #{orderId} AND status = 'PENDING'
+    </delete>
+
+    <delete id="deletePendingByOrderAndType">
+        DELETE FROM settlement_ledger WHERE order_id = #{orderId} AND entry_type = #{entryType} AND status = 'PENDING'
+    </delete>
+
+    <select id="insertPayout" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO payout(restaurant_id, payout_date, amount, status, fail_reason)
+        VALUES (#{restaurantId}, #{payoutDate}, #{amount}, #{status}, #{failReason})
+        RETURNING id
+    </select>
+
+    <select id="findPayoutsOn" resultType="com.reservepay.settlement.model.Payout">
+        SELECT <include refid="payoutColumns"/> FROM payout WHERE payout_date = #{date} ORDER BY id
+    </select>
+
+    <select id="findPayoutsByRestaurant" resultType="com.reservepay.settlement.model.Payout">
+        SELECT <include refid="payoutColumns"/> FROM payout
+        WHERE restaurant_id = #{restaurantId}
+        ORDER BY id DESC LIMIT 100
+    </select>
+
+    <select id="findPgRecords" resultType="com.reservepay.settlement.model.PgRecord">
+        SELECT id, pg_channel, record_type, pg_tx_id, payment_key, amount, settled_date FROM pg_settlement_record
+        WHERE settled_date = #{date} AND record_type = #{type}
+    </select>
+
+    <delete id="deletePgRecords">
+        DELETE FROM pg_settlement_record WHERE pg_channel = #{channel} AND settled_date = #{date}
+    </delete>
+
+    <insert id="insertPgRecord">
+        INSERT INTO pg_settlement_record(pg_channel, record_type, pg_tx_id, payment_key, amount, settled_date)
+        VALUES (#{channel}, #{type}, #{pgTxId}, #{paymentKey}, #{amount}, #{date})
+    </insert>
+
+    <select id="insertReconResult" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO recon_result(recon_date, record_type, payment_key, pg_tx_id, status, detail)
+        VALUES (#{reconDate}, #{recordType}, #{paymentKey}, #{pgTxId}, #{status}, #{detail})
+        RETURNING id
+    </select>
+
+    <select id="findReconResults" resultType="com.reservepay.settlement.model.ReconResult">
+        SELECT <include refid="reconResultColumns"/> FROM recon_result WHERE recon_date = #{date} ORDER BY id
+    </select>
+
+    <delete id="deleteReconResults">
+        DELETE FROM recon_result WHERE recon_date = #{date}
+    </delete>
+
+    <select id="totalPaidOutUntil" resultType="long">
+        SELECT coalesce(sum(amount),0) FROM payout WHERE status = 'DONE' AND payout_date &lt;= #{date}
+    </select>
+
+    <select id="totalFeeOutUntil" resultType="long">
+        SELECT coalesce(sum(l.fee_amount),0) FROM settlement_ledger l JOIN payout p ON p.id = l.payout_id
+        WHERE l.status = 'PAID' AND p.status = 'DONE' AND p.payout_date &lt;= #{date}
+    </select>
+
+    <select id="paidOutOn" resultType="long">
+        SELECT coalesce(sum(amount),0) FROM payout WHERE status = 'DONE' AND payout_date = #{date}
+    </select>
+
+    <select id="feeOutOn" resultType="long">
+        SELECT coalesce(sum(l.fee_amount),0) FROM settlement_ledger l JOIN payout p ON p.id = l.payout_id
+        WHERE l.status = 'PAID' AND p.status = 'DONE' AND p.payout_date = #{date}
+    </select>
+
+    <select id="upsertDailyBalance" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO daily_balance(balance_date, prev_balance, paid_in, refunded, point_in, paid_out, fee_out,
+                                  expected_balance, actual_balance, matched)
+        VALUES (#{date}, #{prev}, #{paidIn}, #{refunded}, #{pointIn}, #{paidOut}, #{feeOut}, #{expected}, #{actual}, #{matched})
+        ON CONFLICT (balance_date) DO UPDATE SET prev_balance = #{prev}, paid_in = #{paidIn},
+            refunded = #{refunded}, point_in = #{pointIn}, paid_out = #{paidOut}, fee_out = #{feeOut},
+            expected_balance = #{expected}, actual_balance = #{actual}, matched = #{matched}
+        RETURNING id
+    </select>
+
+    <select id="findDailyBalance" resultType="com.reservepay.settlement.model.DailyBalance">
+        SELECT <include refid="dailyBalanceColumns"/> FROM daily_balance WHERE balance_date = #{date}
+    </select>
+
+    <select id="monthlyAggregate" resultType="com.reservepay.settlement.model.MonthlyRow">
+        SELECT restaurant_id, entry_type, sum(gross_amount) AS gross_sum, sum(fee_amount) AS fee_sum,
+               sum(net_amount) AS net_sum, count(*) AS entry_count
+        FROM settlement_ledger
+        WHERE event_date >= #{from} AND event_date &lt;= #{to}
+        GROUP BY restaurant_id, entry_type ORDER BY restaurant_id, entry_type
+    </select>
+
+    <update id="injectAmountMismatch">
+        UPDATE pg_settlement_record SET amount = amount + 100
+       
+        WHERE id = (SELECT id FROM pg_settlement_record
+        WHERE settled_date = #{date} AND record_type = 'PAYMENT'
+        ORDER BY id LIMIT 1)
+    </update>
+
+    <delete id="injectCancelMissing">
+        DELETE FROM pg_settlement_record
+       
+        WHERE id = (SELECT id FROM pg_settlement_record
+        WHERE settled_date = #{date} AND record_type = 'CANCEL'
+        ORDER BY id LIMIT 1)
+    </delete>
+
+    <select id="injectOnlyPg" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO pg_settlement_record(pg_channel, record_type, pg_tx_id, payment_key, amount, settled_date)
+        VALUES ('FAKE_A', 'PAYMENT', 'BOGUS' || floor(random()*1e9)::text, NULL, 99999, #{date}) RETURNING id
+    </select>
+
+</mapper>

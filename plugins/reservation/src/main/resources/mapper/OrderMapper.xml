@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.reservation.mapper.OrderMapper">
+
+    <sql id="orderColumns">
+        id, member_id, restaurant_id, seat_slot_id, slot_at, headcount, deposit_amount, fee_rate_bps,
+        refund_rule, status, idempotency_key, hold_expires_at, confirmed_by, auto_pay, created_at, updated_at
+    </sql>
+
+    <select id="insert" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO orders(member_id, restaurant_id, seat_slot_id, slot_at, headcount, deposit_amount,
+                           fee_rate_bps, refund_rule, status, idempotency_key, hold_expires_at, auto_pay)
+        VALUES (#{memberId}, #{restaurantId}, #{seatSlotId}, #{slotAt}, #{headcount}, #{depositAmount},
+                #{feeRateBps}, #{refundRule}::jsonb, #{status}, #{idempotencyKey}, #{holdExpiresAt}, #{autoPay})
+        RETURNING id
+    </select>
+
+    <select id="findById" resultType="com.reservepay.reservation.model.Order">
+        SELECT <include refid="orderColumns"/> FROM orders WHERE id = #{id}
+    </select>
+
+    <select id="findByIdempotencyKey" resultType="com.reservepay.reservation.model.Order">
+        SELECT <include refid="orderColumns"/> FROM orders WHERE member_id = #{memberId} AND idempotency_key = #{key}
+    </select>
+
+    <select id="findByMember" resultType="com.reservepay.reservation.model.Order">
+        SELECT <include refid="orderColumns"/> FROM orders
+        WHERE member_id = #{memberId}
+        ORDER BY created_at DESC LIMIT 100
+    </select>
+
+    <select id="findByRestaurantBetween" resultType="com.reservepay.reservation.model.Order">
+        SELECT <include refid="orderColumns"/> FROM orders WHERE restaurant_id = #{restaurantId}
+          AND slot_at >= #{from} AND slot_at &lt; #{to} ORDER BY slot_at
+    </select>
+
+    <update id="transition">
+        UPDATE orders SET status = #{to}, updated_at = now()
+        WHERE id = #{id} AND status = #{from}
+    </update>
+
+    <update id="confirmVisitOrNoShow">
+        UPDATE orders SET status = #{to}, confirmed_by = #{confirmedBy}, updated_at = now()
+        WHERE id = #{id} AND status IN ('CONFIRMED','AWAITING_CONFIRM')
+    </update>
+
+    <select id="countActiveNoDeposit" resultType="int">
+        SELECT count(*) FROM orders
+        WHERE member_id = #{memberId} AND deposit_amount = 0 AND status IN ('CONFIRMED','AWAITING_CONFIRM')
+    </select>
+
+    <select id="findExpiredHolds" resultType="com.reservepay.reservation.model.Order">
+        SELECT <include refid="orderColumns"/> FROM orders
+        WHERE status = 'PENDING_PAYMENT' AND hold_expires_at &lt; now() ORDER BY hold_expires_at LIMIT 100
+    </select>
+
+    <update id="sweepToAwaitingConfirm">
+        UPDATE orders SET status = 'AWAITING_CONFIRM', updated_at = now()
+        WHERE status = 'CONFIRMED' AND slot_at &lt; now()
+    </update>
+
+    <select id="findAwaitingOverdue" resultType="com.reservepay.reservation.model.Order">
+        SELECT <include refid="orderColumns"/> FROM orders
+        WHERE status = 'AWAITING_CONFIRM' AND slot_at &lt; #{before}
+        ORDER BY slot_at LIMIT 200
+    </select>
+
+</mapper>

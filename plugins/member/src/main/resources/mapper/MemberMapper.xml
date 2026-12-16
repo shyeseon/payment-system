@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.member.mapper.MemberMapper">
+
+    <sql id="memberColumns">
+        id, email, password_hash, name, role, created_at
+    </sql>
+
+    <select id="insert" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO member(email, password_hash, name, role) VALUES (#{email}, #{passwordHash}, #{name}, #{role}) RETURNING id
+    </select>
+
+    <select id="findByEmail" resultType="com.reservepay.member.model.Member">
+        SELECT <include refid="memberColumns"/> FROM member WHERE email = #{email}
+    </select>
+
+    <select id="findById" resultType="com.reservepay.member.model.Member">
+        SELECT <include refid="memberColumns"/> FROM member WHERE id = #{id}
+    </select>
+
+    <select id="findCustomerKey" resultType="string">
+        SELECT customer_key FROM member WHERE id = #{id}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT count(*) FROM member
+    </select>
+
+    <select id="insertToken" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO auth_token(member_id, token_hash, kind, expires_at) VALUES (#{memberId}, #{tokenHash}, #{kind}, #{expiresAt}) RETURNING id
+    </select>
+
+    <select id="findMemberByToken" resultType="com.reservepay.member.model.Member">
+        SELECT m.id, m.email, m.password_hash, m.name, m.role, m.created_at FROM auth_token t JOIN member m ON m.id = t.member_id
+        WHERE t.token_hash = #{tokenHash} AND t.kind = #{kind} AND t.expires_at > now()
+    </select>
+
+    <delete id="deleteToken">
+        DELETE FROM auth_token WHERE token_hash = #{tokenHash}
+    </delete>
+
+    <delete id="deleteTokensOfMember">
+        DELETE FROM auth_token WHERE member_id = #{memberId}
+    </delete>
+
+    <delete id="deleteExpiredTokens">
+        DELETE FROM auth_token WHERE expires_at &lt; now()
+    </delete>
+
+</mapper>
