@@ -16,8 +16,8 @@ public interface SettlementLedger {
     /** 지급 전인 식사비 기록을 지운다. 이미 지급·보류돼 지우지 못하면 false */
     boolean cancelMeal(Long orderId);
 
-    /** 확정을 되돌릴 때 지급 전인 기록을 모두 지운다 */
-    void cancelPending(Long orderId);
+    /** 노쇼 확정을 되돌릴 때 지급 전인 노쇼 위약금만 지운다. 이미 지급·보류돼 지우지 못하면 false */
+    boolean cancelNoShowPenalty(Long orderId);
 
     SettlementLedger NONE = new SettlementLedger() {
         @Override
@@ -32,6 +32,8 @@ public interface SettlementLedger {
         }
 
         @Override
-        public void cancelPending(Long orderId) {}
+        public boolean cancelNoShowPenalty(Long orderId) {
+            return true;
+        }
     };
 }

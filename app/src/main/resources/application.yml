@@ -28,6 +28,8 @@ reservepay:
   payout:
     fail-rate: 0.05          # 가짜 이체 실패율 5%
   fee-rate-bps: 300          # 수수료 3.0% (basis points)
+  reservation:
+    confirm-before-slot: ${CONFIRM_BEFORE_SLOT:false}   # 테스트 전용. true면 예약 시간 전에도 방문·노쇼 확정 가능
   seed: true                 # 기동 시 데모 데이터 생성
   crypto:
     password: ${CRYPTO_PASSWORD:local-demo-only}   # 빌링키 암호화 키 (운영은 환경변수 필수)

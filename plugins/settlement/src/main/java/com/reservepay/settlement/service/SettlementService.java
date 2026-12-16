@@ -1,8 +1,6 @@
 package com.reservepay.settlement.service;
 
 import com.reservepay.contracts.OperationLog;
-import com.reservepay.contracts.PaymentRecords;
-import com.reservepay.contracts.Points;
 import com.reservepay.contracts.Reservations;
 import com.reservepay.contracts.Reservations.OrderInfo;
 import com.reservepay.contracts.Reservations.RestaurantInfo;
@@ -12,7 +10,6 @@ import com.reservepay.core.common.Money;
 import com.reservepay.core.exception.ApiException;
 import com.reservepay.core.exception.ErrorCode;
 import com.reservepay.settlement.mapper.SettlementMapper;
-import com.reservepay.settlement.model.DailyBalance;
 import com.reservepay.settlement.model.Ledger;
 import com.reservepay.settlement.model.MonthlyRow;
 import com.reservepay.settlement.model.Payout;
@@ -25,7 +22,6 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -40,20 +36,16 @@ public class SettlementService implements SettlementLedger {
 
     private final SettlementMapper settlementMapper;
     private final OperationLog operationLog;
-    private final PaymentRecords paymentRecords;
     private final Reservations reservations;
-    private final Points points;
     private final double payoutFailRate;
     private final SecureRandom random = new SecureRandom();
 
     public SettlementService(SettlementMapper settlementMapper, OperationLog operationLog,
-                             PaymentRecords paymentRecords, Reservations reservations, ObjectProvider<Points> points,
+                             Reservations reservations,
                              @Value("${reservepay.payout.fail-rate:0.05}") double payoutFailRate) {
         this.settlementMapper = settlementMapper;
         this.operationLog = operationLog;
-        this.paymentRecords = paymentRecords;
         this.reservations = reservations;
-        this.points = points.getIfAvailable(() -> Points.NONE);
         this.payoutFailRate = payoutFailRate;
     }
 
@@ -98,8 +90,23 @@ public class SettlementService implements SettlementLedger {
     }
 
     @Override
-    public void cancelPending(Long orderId) {
-        settlementMapper.deletePendingByOrder(orderId);
+    public boolean cancelNoShowPenalty(Long orderId) {
+        return settlementMapper.deletePendingByOrderAndType(orderId, NOSHOW_PENALTY) > 0;
+    }
+
+    // ---- 보류 해제 ----
+
+    public List<Ledger> heldLedgers() {
+        return settlementMapper.findHeld();
+    }
+
+    /** 운영자가 불일치를 확인한 뒤 보류를 푼다. 지급일이 지났으면 다음 지급 실행에서 나간다 — 명세 9.5 */
+    @Transactional
+    public void release(Long ledgerId, String note, Long adminId) {
+        if (settlementMapper.unhold(ledgerId) == 0) {
+            throw new ApiException(ErrorCode.COM_0004);
+        }
+        operationLog.audit(adminId, "SETTLEMENT_RELEASE", "SETTLEMENT_LEDGER", ledgerId.toString(), note);
     }
 
     // ---- 조회 ----
@@ -122,11 +129,6 @@ public class SettlementService implements SettlementLedger {
 
     public List<Payout> payouts(LocalDate date) {
         return settlementMapper.findPayoutsOn(date);
-    }
-
-    /** 없으면 null */
-    public DailyBalance dailyBalance(LocalDate date) {
-        return settlementMapper.findDailyBalance(date);
     }
 
     /** 월 집계 — 명세 16.6 */
@@ -159,39 +161,5 @@ public class SettlementService implements SettlementLedger {
                 "done=" + done + ", failed=" + failed + ", ledgers=" + due.size());
         log.info("payout run date={} done={} failed={}", date, done, failed);
         return Map.of("date", date.toString(), "restaurants", byRestaurant.size(), "done", done, "failed", failed);
-    }
-
-    /**
-     * 보관 금액 잔액 대사 — 명세 16.5.
-     * 2단계 확장: 포인트 사용분은 지급 재원을 우리가 충당하므로 유입(point_in)으로 더한다
-     */
-    @Transactional
-    public DailyBalance runDailyBalance(LocalDate date) {
-        LocalDate prevDate = date.minusDays(1);
-        DailyBalance prevRow = settlementMapper.findDailyBalance(prevDate);
-        long prev = prevRow != null ? prevRow.expectedBalance()
-                : paymentRecords.totalApprovedUntil(prevDate) + points.usedUntil(prevDate)
-                  - paymentRecords.totalRefundedUntil(prevDate)
-                  - settlementMapper.totalPaidOutUntil(prevDate) - settlementMapper.totalFeeOutUntil(prevDate);
-
-        long paidIn = paymentRecords.totalApprovedUntil(date) - paymentRecords.totalApprovedUntil(prevDate);
-        long refunded = paymentRecords.totalRefundedUntil(date) - paymentRecords.totalRefundedUntil(prevDate);
-        long pointIn = points.usedUntil(date) - points.usedUntil(prevDate);
-        long paidOut = settlementMapper.paidOutOn(date);
-        long feeOut = settlementMapper.feeOutOn(date);
-        long expected = prev + paidIn + pointIn - refunded - paidOut - feeOut;
-
-        long actual = paymentRecords.totalApprovedUntil(date) + points.usedUntil(date)
-                - paymentRecords.totalRefundedUntil(date)
-                - settlementMapper.totalPaidOutUntil(date) - settlementMapper.totalFeeOutUntil(date);
-
-        boolean matched = expected == actual;
-        settlementMapper.upsertDailyBalance(date, prev, paidIn, refunded, pointIn, paidOut, feeOut,
-                expected, actual, matched);
-        if (!matched) {
-            operationLog.review("BALANCE_MISMATCH", "DAILY_BALANCE", 0L,
-                    date + " 기대 " + expected + " 실제 " + actual);
-        }
-        return settlementMapper.findDailyBalance(date);
     }
 }

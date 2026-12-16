@@ -54,9 +54,9 @@
         UPDATE settlement_ledger SET status = 'PENDING' WHERE id = #{id} AND status = 'HOLD'
     </update>
 
-    <delete id="deletePendingByOrder">
-        DELETE FROM settlement_ledger WHERE order_id = #{orderId} AND status = 'PENDING'
-    </delete>
+    <select id="findHeld" resultType="com.reservepay.settlement.model.Ledger">
+        SELECT <include refid="ledgerColumns"/> FROM settlement_ledger WHERE status = 'HOLD' ORDER BY id
+    </select>
 
     <delete id="deletePendingByOrderAndType">
         DELETE FROM settlement_ledger WHERE order_id = #{orderId} AND entry_type = #{entryType} AND status = 'PENDING'
@@ -105,6 +105,11 @@
     <delete id="deleteReconResults">
         DELETE FROM recon_result WHERE recon_date = #{date}
     </delete>
+
+    <select id="pgNetOn" resultType="long">
+        SELECT coalesce(sum(CASE record_type WHEN 'PAYMENT' THEN amount ELSE -amount END), 0)
+        FROM pg_settlement_record WHERE settled_date = #{date}
+    </select>
 
     <select id="totalPaidOutUntil" resultType="long">
         SELECT coalesce(sum(amount),0) FROM payout WHERE status = 'DONE' AND payout_date &lt;= #{date}

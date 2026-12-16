@@ -27,6 +27,7 @@ services:
       DB_PASSWORD: reservepay
       # 키는 프로젝트 폴더의 .env 파일에 둔다 (git 제외). 키 없이 테스트: PG_CHANNELS=FAKE_A docker compose up
       PG_CHANNELS: ${PG_CHANNELS:-TOSS}
+      CONFIRM_BEFORE_SLOT: ${CONFIRM_BEFORE_SLOT:-false}   # 테스트 전용: 예약 시간 전 방문·노쇼 확정 허용
       TOSS_CLIENT_KEY: ${TOSS_CLIENT_KEY:-}
       TOSS_SECRET_KEY: ${TOSS_SECRET_KEY:-}
       TOSS_SECURITY_KEY: ${TOSS_SECURITY_KEY:-}

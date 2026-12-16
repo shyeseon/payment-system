@@ -64,6 +64,9 @@ public class AuthService implements Authenticator {
 
     @Transactional
     public TokenPair refresh(String refreshToken) {
+        if (refreshToken == null || refreshToken.isBlank()) {
+            throw new ApiException(ErrorCode.COM_0002);
+        }
         Member member = memberMapper.findMemberByToken(hash(refreshToken), "REFRESH");
         if (member == null) {
             throw new ApiException(ErrorCode.COM_0002);

@@ -47,13 +47,15 @@ public class OrderService {
     private final Notifications notifications;
     private final TransactionTemplate transactionTemplate;
     private final int feeRateBps;
+    private final boolean confirmBeforeSlot;
 
     public OrderService(OrderMapper orderMapper, RestaurantMapper restaurantMapper, Deposits deposits,
                         ObjectProvider<SettlementLedger> settlementLedger,
                         ObjectProvider<AutoPayRequirement> autoPayRequirements, OperationLog operationLog,
                         ObjectProvider<Notifications> notifications,
                         TransactionTemplate transactionTemplate,
-                        @Value("${reservepay.fee-rate-bps:300}") int feeRateBps) {
+                        @Value("${reservepay.fee-rate-bps:300}") int feeRateBps,
+                        @Value("${reservepay.reservation.confirm-before-slot:false}") boolean confirmBeforeSlot) {
         this.orderMapper = orderMapper;
         this.restaurantMapper = restaurantMapper;
         this.deposits = deposits;
@@ -63,6 +65,7 @@ public class OrderService {
         this.notifications = notifications.getIfAvailable(() -> Notifications.NONE);
         this.transactionTemplate = transactionTemplate;
         this.feeRateBps = feeRateBps;
+        this.confirmBeforeSlot = confirmBeforeSlot;
     }
 
     /**
@@ -174,7 +177,16 @@ public class OrderService {
     }
 
     public Map<String, Object> confirmVisitByOwner(Long ownerMemberId, Long orderId) {
-        return confirmVisit(requireOwned(ownerMemberId, orderId), "OWNER", ownerMemberId);
+        Order order = requireOwned(ownerMemberId, orderId);
+        requireSlotStarted(order);
+        return confirmVisit(order, "OWNER", ownerMemberId);
+    }
+
+    /** 방문과 노쇼는 예약 시간이 지나야 알 수 있다 */
+    private void requireSlotStarted(Order order) {
+        if (!confirmBeforeSlot && order.slotAt().isAfter(Instant.now())) {
+            throw new ApiException(ReservationErrors.RSV_2007);
+        }
     }
 
     /** 방문 확정 — 명세 4.3. actor: OWNER | SYSTEM */
@@ -206,6 +218,7 @@ public class OrderService {
     /** 노쇼는 식당이 돈을 가져가는 처리라 사장님만 (4.3) */
     public Map<String, Object> confirmNoShow(Long ownerMemberId, Long orderId) {
         Order order = requireOwned(ownerMemberId, orderId);
+        requireSlotStarted(order);
         if (orderMapper.confirmVisitOrNoShow(order.id(), OrderStatus.NO_SHOW, "OWNER") == 0) {
             throw new ApiException(SharedErrors.RSV_2004);
         }
@@ -237,13 +250,22 @@ public class OrderService {
         } else if (!OrderStatus.NO_SHOW.equals(order.status())) {
             throw new ApiException(SharedErrors.RSV_2004);
         }
-        settlementLedger.cancelPending(orderId); // 아직 지급 전인 위약금 원장 회수
-        int updated = orderMapper.transition(orderId, order.status(), OrderStatus.AWAITING_CONFIRM);
-        operationLog.audit(adminId, "CONFIRM_REVERT", "ORDER", orderId.toString(),
-                order.status() + " -> AWAITING_CONFIRM");
-        operationLog.history(orderId, null, "CONFIRM_REVERTED", order.status(), OrderStatus.AWAITING_CONFIRM,
-                "ADMIN", null);
-        return Map.of("orderId", orderId, "status", OrderStatus.AWAITING_CONFIRM, "reverted", updated > 0);
+        transactionTemplate.executeWithoutResult(tx -> {
+            if (orderMapper.transition(orderId, order.status(), OrderStatus.AWAITING_CONFIRM) == 0) {
+                throw new ApiException(SharedErrors.RSV_2004); // 그사이 다른 요청이 처리함
+            }
+            if (OrderStatus.NO_SHOW.equals(order.status()) && order.depositAmount() > 0
+                    && !settlementLedger.cancelNoShowPenalty(orderId)) {
+                // 이미 지급·보류된 원장은 자동 보정하지 않는다 (16.3 원칙)
+                operationLog.review("SETTLE_ADJUST", "ORDER", orderId,
+                        "노쇼 확정 정정: 지급·보류된 위약금 " + order.depositAmount() + "원 수동 조정 필요");
+            }
+            operationLog.audit(adminId, "CONFIRM_REVERT", "ORDER", orderId.toString(),
+                    order.status() + " -> AWAITING_CONFIRM");
+            operationLog.history(orderId, null, "CONFIRM_REVERTED", order.status(), OrderStatus.AWAITING_CONFIRM,
+                    "ADMIN", null);
+        });
+        return Map.of("orderId", orderId, "status", OrderStatus.AWAITING_CONFIRM, "reverted", true);
     }
 
     // ---- 조회 ----

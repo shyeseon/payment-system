@@ -50,18 +50,21 @@ public class ReconService {
 
     /** PG 거래 내역을 먼저 수집한다. 한 채널이라도 수집에 실패하면 대사하지 않는다(정상 건이 불일치로 보류되는 것을 막음) */
     public Map<String, Object> run(LocalDate date) {
+        collect(date);
+        return transactionTemplate.execute(tx -> reconcile(date));
+    }
+
+    /** PG 거래 내역을 새로 받아 그날 내역을 바꿔 넣는다. 트랜잭션 밖에서 부른다 */
+    void collect(LocalDate date) {
         Map<String, List<PgTransaction>> collected = new HashMap<>();
         for (PgClient pg : pgClients) {
             pg.transactions(date).ifPresent(list -> collected.put(pg.channel(), list));
         }
-        return transactionTemplate.execute(tx -> {
-            collected.forEach((channel, list) -> {
-                settlementMapper.deletePgRecords(channel, date);
-                list.forEach(t -> settlementMapper.insertPgRecord(channel, t.type(), t.pgTxId(),
-                        t.paymentKey().length() <= 32 ? t.paymentKey() : null, t.amount(), date));
-            });
-            return reconcile(date);
-        });
+        transactionTemplate.executeWithoutResult(tx -> collected.forEach((channel, list) -> {
+            settlementMapper.deletePgRecords(channel, date);
+            list.forEach(t -> settlementMapper.insertPgRecord(channel, t.type(), t.pgTxId(),
+                    t.paymentKey().length() <= 32 ? t.paymentKey() : null, t.amount(), date));
+        }));
     }
 
     public List<ReconResult> results(LocalDate date) {

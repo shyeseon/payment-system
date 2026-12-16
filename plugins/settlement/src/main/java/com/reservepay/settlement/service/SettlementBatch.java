@@ -10,10 +10,13 @@ public class SettlementBatch {
 
     private final ReconService reconService;
     private final SettlementService settlementService;
+    private final BalanceService balanceService;
 
-    public SettlementBatch(ReconService reconService, SettlementService settlementService) {
+    public SettlementBatch(ReconService reconService, SettlementService settlementService,
+                           BalanceService balanceService) {
         this.reconService = reconService;
         this.settlementService = settlementService;
+        this.balanceService = balanceService;
     }
 
     /** 전일 대사 */
@@ -31,6 +34,6 @@ public class SettlementBatch {
     /** 전일 보관 금액 잔액 대사 */
     @Scheduled(cron = "0 0 7 * * *", zone = "Asia/Seoul")
     public void dailyBalance() {
-        settlementService.runDailyBalance(Kst.today().minusDays(1));
+        balanceService.run(Kst.today().minusDays(1));
     }
 }
