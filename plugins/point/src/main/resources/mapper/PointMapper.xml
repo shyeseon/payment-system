@@ -44,6 +44,11 @@
         VALUES (#{memberId}, #{kind}, #{amount}, #{refType}, #{refId})
     </insert>
 
+    <select id="findEarned" resultType="long">
+        SELECT coalesce(sum(amount), 0) FROM point_ledger
+        WHERE member_id = #{memberId} AND kind = 'EARN' AND ref_type = #{refType} AND ref_id = #{refId}
+    </select>
+
     <select id="findLedger" resultType="com.reservepay.point.model.PointEntry">
         SELECT <include refid="pointEntryColumns"/> FROM point_ledger
         WHERE member_id = #{memberId}

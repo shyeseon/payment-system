@@ -27,6 +27,9 @@ public interface PointMapper {
     void insertLedger(@Param("memberId") Long memberId, @Param("kind") String kind, @Param("amount") long amount,
                       @Param("refType") String refType, @Param("refId") Long refId);
 
+    /** 한 결제로 적립한 포인트. 없으면 0 */
+    long findEarned(@Param("memberId") Long memberId, @Param("refType") String refType, @Param("refId") Long refId);
+
     List<PointEntry> findLedger(Long memberId);
 
     // ---- 잔액 대사용 집계: 포인트 사용분은 보관 금액 충당으로 잡는다 (16.5 확장) ----

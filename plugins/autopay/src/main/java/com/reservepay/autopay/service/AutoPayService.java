@@ -18,7 +18,6 @@ import com.reservepay.contracts.SettlementLedger;
 import com.reservepay.contracts.SharedErrors;
 import com.reservepay.contracts.pg.PgClient.PgResult;
 import com.reservepay.contracts.pg.PgClient.PgStatus;
-import com.reservepay.core.common.Money;
 import com.reservepay.core.exception.ApiException;
 import com.reservepay.core.exception.ErrorCode;
 import java.time.Duration;
@@ -47,7 +46,6 @@ public class AutoPayService {
     private static final Duration APPROVE_TTL = Duration.ofMinutes(5); // 승인 만료 (5.1)
     /** 이 시간까지 결과를 모르면 현장 결제로 안내하고, 나중에 승인으로 확인되면 자동 취소 (5.3) */
     private static final Duration CHARGE_WAIT = Duration.ofMinutes(3);
-    private static final int POINT_EARN_BPS = 100; // 적립: 자동결제 금액의 1% — 미정(20.1), 권장값
 
     private final AutoPayMapper autoPayMapper;
     private final BillingKeyMapper billingKeyMapper;
@@ -154,6 +152,7 @@ public class AutoPayService {
             if (cardAmount == 0) {
                 points.confirmUse(memberId, pointAmount, requestId);
                 autoPayMapper.transition(requestId, AutoPayRequest.CHARGING, AutoPayRequest.PAID);
+                points.earn(memberId, req.amount(), requestId);
             }
             return started;
         });
@@ -235,13 +234,13 @@ public class AutoPayService {
                 return false;
             }
             points.confirmUse(req.memberId(), req.pointAmount(), req.id());
+            points.earn(req.memberId(), req.amount(), req.id());
             return true;
         }));
     }
 
     private void afterPaid(AutoPayRequest req) {
         settlementLedger.addMeal(reservations.findOrder(req.orderId()), req.paymentId(), req.amount());
-        points.earn(req.memberId(), Money.rate(req.amount(), POINT_EARN_BPS), req.id());
         operationLog.history(req.orderId(), req.paymentId(), "AUTOPAY_PAID", AutoPayRequest.CHARGING,
                 AutoPayRequest.PAID, "MEMBER:" + req.memberId(),
                 "포인트 " + req.pointAmount() + "원 + 카드 " + req.cardAmount() + "원");
@@ -299,8 +298,7 @@ public class AutoPayService {
                     "AUTO_PAY", "autopay-refund-" + requestId);
         }
         points.restore(req.memberId(), req.pointAmount(), requestId);
-        boolean earnReverted = points.revertEarn(req.memberId(),
-                Money.rate(req.amount(), POINT_EARN_BPS), requestId);
+        boolean earnReverted = points.revertEarn(req.memberId(), requestId);
         if (!settlementLedger.cancelMeal(req.orderId())) {
             // 이미 지급·보류된 원장은 자동 보정하지 않는다 (16.3 원칙)
             operationLog.review("SETTLE_ADJUST", "ORDER", req.orderId(),
