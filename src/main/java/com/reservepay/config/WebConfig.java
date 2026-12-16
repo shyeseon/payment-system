@@ -55,7 +55,8 @@ public class WebConfig implements WebMvcConfigurer {
             if (member == null) {
                 throw new ApiException(ErrorCode.COM_0002);
             }
-            String path = request.getRequestURI();
+            // getRequestURI()는 디코딩 전 값이라 /api/v1/%61dmin/ 같은 주소로 권한 검사를 피할 수 있다
+            String path = request.getServletPath();
             if (path.startsWith("/api/v1/owner/") && !Member.ROLE_OWNER.equals(member.role())) {
                 throw new ApiException(ErrorCode.COM_0003);
             }

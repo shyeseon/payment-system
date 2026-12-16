@@ -6,6 +6,7 @@ import com.reservepay.common.Ids;
 import com.reservepay.common.Kst;
 import com.reservepay.payment.Payment;
 import com.reservepay.payment.PaymentMapper;
+import com.reservepay.payment.PgRouter;
 import com.reservepay.payment.RefundRequest;
 import com.reservepay.payment.RefundService;
 import com.reservepay.restaurant.RestaurantMapper;
@@ -38,7 +39,7 @@ public class OrderService {
     private final TransactionTemplate transactionTemplate;
     private final com.reservepay.autopay.BillingKeyMapper billingKeyMapper;
     private final com.reservepay.push.PushMapper pushMapper;
-    private final String pgChannel;
+    private final PgRouter pgRouter;
     private final int feeRateBps;
 
     public OrderService(OrderMapper orderMapper, RestaurantMapper restaurantMapper, PaymentMapper paymentMapper,
@@ -46,7 +47,7 @@ public class OrderService {
                         TransactionTemplate transactionTemplate,
                         com.reservepay.autopay.BillingKeyMapper billingKeyMapper,
                         com.reservepay.push.PushMapper pushMapper,
-                        @Value("${reservepay.pg.channel:FAKE_A}") String pgChannel,
+                        PgRouter pgRouter,
                         @Value("${reservepay.fee-rate-bps:300}") int feeRateBps) {
         this.orderMapper = orderMapper;
         this.restaurantMapper = restaurantMapper;
@@ -57,7 +58,7 @@ public class OrderService {
         this.transactionTemplate = transactionTemplate;
         this.billingKeyMapper = billingKeyMapper;
         this.pushMapper = pushMapper;
-        this.pgChannel = pgChannel;
+        this.pgRouter = pgRouter;
         this.feeRateBps = feeRateBps;
     }
 
@@ -105,7 +106,7 @@ public class OrderService {
             throw new ApiException(ErrorCode.RSV_2002); // 동시 중복 요청: 롤백으로 선점도 해제
         }
         if (deposit > 0) {
-            paymentMapper.insert(Ids.newPaymentKey(), orderId, method, deposit, pgChannel);
+            paymentMapper.insert(Ids.newPaymentKey(), orderId, method, deposit, pgRouter.forNewPayment().channel());
         }
         supportMapper.insertHistory(orderId, null, "ORDER_CREATED", null, status, "MEMBER:" + memberId, null);
         if (deposit == 0) {
@@ -204,8 +205,10 @@ public class OrderService {
         return Map.of("orderId", order.id(), "status", Order.NO_SHOW);
     }
 
+    /** 예약금 결제만. 같은 주문에 붙은 식사비(MEAL) 결제를 환불·정산하지 않도록 종류로 거른다 */
     Payment approvedPayment(Long orderId) {
         return paymentMapper.findByOrderId(orderId).stream()
+                .filter(p -> Payment.KIND_DEPOSIT.equals(p.kind()))
                 .filter(p -> Payment.APPROVED.equals(p.status()) || Payment.PARTIAL_CANCELED.equals(p.status()))
                 .findFirst().orElse(null);
     }
@@ -218,6 +221,7 @@ public class OrderService {
         if (Order.PENDING_PAYMENT.equals(order.status())) {
             Payment payment = paymentMapper.findByOrderId(order.id()).stream().findFirst().orElse(null);
             result.put("paymentKey", payment == null ? null : payment.paymentKey());
+            result.put("pgChannel", payment == null ? null : payment.pgChannel());
             result.put("holdExpiresAt", order.holdExpiresAt());
         }
         return result;

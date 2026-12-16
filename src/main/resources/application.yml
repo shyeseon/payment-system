@@ -26,7 +26,12 @@ server:
 
 reservepay:
   pg:
-    channel: FAKE_A          # FAKE_A | PORTONE (포트원은 키 설정 전까지 미구현 어댑터)
+    channels: ${PG_CHANNELS:TOSS}   # 우선순위 순, 쉼표로 구분. TOSS | FAKE_A(테스트 전용, /fakepg 주소가 열림)
+  toss:                             # 개발자센터 > API 키 > API 개별 연동 키
+    base-url: ${TOSS_BASE_URL:https://api.tosspayments.com}
+    client-key: ${TOSS_CLIENT_KEY:}
+    secret-key: ${TOSS_SECRET_KEY:}
+    security-key: ${TOSS_SECURITY_KEY:}   # 웹훅 서명 검증용 보안 키. 없으면 웹훅을 모두 거절
   payout:
     fail-rate: 0.05          # 가짜 이체 실패율 5%
   fee-rate-bps: 300          # 수수료 3.0% (basis points)

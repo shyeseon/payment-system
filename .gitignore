@@ -43,3 +43,6 @@ out/
 ### not committed yet ###
 /결제서비스_설계서.md
 src/main/resources/static/
+
+### secrets ###
+.env

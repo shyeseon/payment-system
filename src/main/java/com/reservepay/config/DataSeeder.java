@@ -1,6 +1,7 @@
 package com.reservepay.config;
 
 import com.reservepay.autopay.BillingKeyMapper;
+import com.reservepay.fakepg.FakePgClient;
 import com.reservepay.fakepg.FakePgMapper;
 import com.reservepay.member.MemberMapper;
 import com.reservepay.member.PayAuthMapper;
@@ -11,8 +12,10 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -30,7 +33,8 @@ public class DataSeeder {
     @Bean
     CommandLineRunner seed(MemberMapper memberMapper, RestaurantMapper restaurantMapper, PasswordEncoder encoder,
                            PayAuthMapper payAuthMapper, FakePgMapper fakePgMapper,
-                           BillingKeyMapper billingKeyMapper, PushMapper pushMapper, TextEncryptor textEncryptor) {
+                           BillingKeyMapper billingKeyMapper, PushMapper pushMapper, TextEncryptor textEncryptor,
+                           @Value("${reservepay.pg.channels}") List<String> channels) {
         return args -> {
             if (memberMapper.count() > 0) {
                 return;
@@ -57,9 +61,11 @@ public class DataSeeder {
             }
             // 2단계 데모: 결제 비밀번호(123456), 등록 카드(빌링키), 푸시 구독
             payAuthMapper.upsertPassword(customer, encoder.encode("123456"));
-            String billingKey = "FAKEBKSEED" + customer;
-            fakePgMapper.insertBillingKey(billingKey, "데모카드 1234", false);
-            billingKeyMapper.insert(customer, "FAKE_A", textEncryptor.encrypt(billingKey), "데모카드 1234");
+            if (channels.contains(FakePgClient.CHANNEL)) { // 실제 PG의 카드는 카드 등록창에서만 등록할 수 있다
+                String billingKey = "FAKEBKSEED" + customer;
+                fakePgMapper.insertBillingKey(billingKey, "데모카드 1234", false);
+                billingKeyMapper.insert(customer, FakePgClient.CHANNEL, textEncryptor.encrypt(billingKey), "데모카드 1234");
+            }
             pushMapper.upsert(customer, "seed-endpoint-" + customer, "{}");
 
             log.info("demo data seeded: admin@demo.io / customer@demo.io / owner1@demo.io / owner2@demo.io (pw: password123!), 결제 비밀번호 123456, customerId={}", customer);

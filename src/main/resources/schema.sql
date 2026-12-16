@@ -359,3 +359,11 @@ CREATE TABLE IF NOT EXISTS fake_pg_payment (
     status          varchar(20) NOT NULL CHECK (status IN ('APPROVED','PARTIAL_CANCELED','CANCELED')),
     approved_at     timestamptz NOT NULL DEFAULT now()
 );
+
+-- ===== PG 라우팅·토스페이먼츠 =====
+ALTER TABLE payment ADD COLUMN IF NOT EXISTS pg_payment_key varchar(200);   -- PG가 발급한 결제 키 (토스 paymentKey)
+-- 구매자 식별 키: 유추할 수 없는 값이어야 해서 회원 ID와 별도로 둔다
+ALTER TABLE member ADD COLUMN IF NOT EXISTS customer_key varchar(64) NOT NULL DEFAULT gen_random_uuid()::text;
+ALTER TABLE fake_pg_payment DROP CONSTRAINT IF EXISTS fake_pg_payment_status_check;
+ALTER TABLE fake_pg_payment ADD CONSTRAINT fake_pg_payment_status_check
+    CHECK (status IN ('IN_PROGRESS','APPROVED','PARTIAL_CANCELED','CANCELED'));

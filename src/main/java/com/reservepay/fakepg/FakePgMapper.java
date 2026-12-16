@@ -14,10 +14,13 @@ public interface FakePgMapper {
 
     @Select("""
             INSERT INTO fake_pg_payment(pg_channel, pg_tx_id, payment_key, amount, status)
-            VALUES (#{pgChannel}, #{pgTxId}, #{paymentKey}, #{amount}, 'APPROVED') RETURNING id
+            VALUES (#{pgChannel}, #{pgTxId}, #{paymentKey}, #{amount}, 'IN_PROGRESS') RETURNING id
             """)
-    Long approve(@Param("pgChannel") String pgChannel, @Param("pgTxId") String pgTxId,
+    Long authenticate(@Param("pgChannel") String pgChannel, @Param("pgTxId") String pgTxId,
                  @Param("paymentKey") String paymentKey, @Param("amount") long amount);
+
+    @Update("UPDATE fake_pg_payment SET status = 'APPROVED', approved_at = now() WHERE payment_key = #{paymentKey} AND status = 'IN_PROGRESS'")
+    int confirm(String paymentKey);
 
     @Select("SELECT * FROM fake_pg_payment WHERE payment_key = #{paymentKey}")
     FakePgPayment findByPaymentKey(String paymentKey);
@@ -27,7 +30,8 @@ public interface FakePgMapper {
             UPDATE fake_pg_payment
             SET canceled_amount = canceled_amount + #{cancelAmount},
                 status = CASE WHEN canceled_amount + #{cancelAmount} >= amount THEN 'CANCELED' ELSE 'PARTIAL_CANCELED' END
-            WHERE payment_key = #{paymentKey} AND canceled_amount + #{cancelAmount} <= amount
+            WHERE payment_key = #{paymentKey} AND status IN ('APPROVED','PARTIAL_CANCELED')
+              AND canceled_amount + #{cancelAmount} <= amount
             """)
     int cancel(@Param("paymentKey") String paymentKey, @Param("cancelAmount") long cancelAmount);
 

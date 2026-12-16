@@ -52,23 +52,25 @@ public interface AutoPayMapper {
             """)
     int transition(@Param("id") Long id, @Param("from") String from, @Param("to") String to);
 
+    /** 승인 → 청구 중. 포인트·카드 금액과 결제 행을 함께 기록해 서버가 멈춰도 이어서 처리할 수 있게 한다 (5.4) */
     @Update("""
-            UPDATE auto_payment_request SET status = 'PAID', point_amount = #{pointAmount},
-                   card_amount = #{cardAmount}, payment_id = #{paymentId}, decided_at = now(), updated_at = now()
-            WHERE id = #{id} AND status = 'CHARGING'
+            UPDATE auto_payment_request SET status = 'CHARGING', point_amount = #{pointAmount},
+                   card_amount = #{cardAmount}, payment_id = #{paymentId}, billing_key_id = #{billingKeyId},
+                   decided_at = now(), updated_at = now()
+            WHERE id = #{id} AND status = 'PENDING_APPROVAL'
             """)
-    int markPaid(@Param("id") Long id, @Param("pointAmount") long pointAmount,
-                 @Param("cardAmount") long cardAmount, @Param("paymentId") Long paymentId);
+    int startCharge(@Param("id") Long id, @Param("pointAmount") long pointAmount,
+                    @Param("cardAmount") long cardAmount, @Param("paymentId") Long paymentId,
+                    @Param("billingKeyId") Long billingKeyId);
+
+    @Select("SELECT * FROM auto_payment_request WHERE payment_id = #{paymentId}")
+    AutoPayRequest findByPaymentId(Long paymentId);
 
     @Update("""
             UPDATE auto_payment_request SET status = 'FAILED', fail_reason = #{reason}, decided_at = now(), updated_at = now()
             WHERE id = #{id} AND status = 'CHARGING'
             """)
     int markFailed(@Param("id") Long id, @Param("reason") String reason);
-
-    /** 청구 중 상태로 오래 멈춘 건 (서버 중단 등) */
-    @Select("SELECT * FROM auto_payment_request WHERE status = 'CHARGING' AND updated_at < now() - interval '10 minutes'")
-    List<AutoPayRequest> findStuckCharging();
 
     /** 5분 안에 응답 없으면 만료 — 설계서 5.3 */
     @Select("""

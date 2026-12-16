@@ -1,12 +1,17 @@
 package com.reservepay.fakepg;
 
+import com.reservepay.common.ApiException;
+import com.reservepay.common.ErrorCode;
 import com.reservepay.common.Kst;
 import com.reservepay.payment.PgClient;
+import java.util.UUID;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 가짜 PG 어댑터. 실제 포트원 어댑터와 같은 인터페이스로 교체 가능 — 설계서 3.3 */
+/** 테스트용 가짜 PG. 토스와 같은 순서(결제창 인증 → 서버 승인)로 동작하고, 채널 목록에 FAKE_A가 있을 때만 켜진다 */
 @Component
+@ConditionalOnExpression("'${reservepay.pg.channels}'.contains('FAKE_A')")
 public class FakePgClient implements PgClient {
 
     public static final String CHANNEL = "FAKE_A";
@@ -23,54 +28,82 @@ public class FakePgClient implements PgClient {
     }
 
     @Override
-    public PgResult getPayment(String paymentKey) {
-        FakePgMapper.FakePgPayment p = fakePgMapper.findByPaymentKey(paymentKey);
-        if (p == null) {
-            return PgResult.notFound();
-        }
-        return new PgResult(mapStatus(p.status()), p.pgTxId(), p.amount(), p.canceledAmount(), p.status());
+    public boolean requiresPgPaymentKey() {
+        return false;
     }
 
     @Override
     @Transactional
-    public PgResult cancel(String paymentKey, long cancelAmount, String reason) {
-        FakePgMapper.FakePgPayment before = fakePgMapper.findByPaymentKey(paymentKey);
+    public PgResult confirm(PgRef ref, long amount) {
+        FakePgMapper.FakePgPayment p = fakePgMapper.findByPaymentKey(ref.paymentKey());
+        if (p != null && p.amount() != amount) {
+            return PgResult.failed("AMOUNT_MISMATCH");
+        }
+        if (p != null && fakePgMapper.confirm(ref.paymentKey()) > 0) {
+            fakePgMapper.insertSettlementRecord(CHANNEL, "PAYMENT", p.pgTxId(), ref.paymentKey(), amount, Kst.today());
+        }
+        return getPayment(ref);
+    }
+
+    @Override
+    public PgResult getPayment(PgRef ref) {
+        FakePgMapper.FakePgPayment p = fakePgMapper.findByPaymentKey(ref.paymentKey());
+        return p == null ? PgResult.notFound() : toResult(p, p.status());
+    }
+
+    @Override
+    @Transactional
+    public PgResult cancel(PgRef ref, long cancelAmount, long remaining, String reason, String idempotencyKey) {
+        FakePgMapper.FakePgPayment before = fakePgMapper.findByPaymentKey(ref.paymentKey());
         if (before == null) {
             return PgResult.notFound();
         }
-        int updated = fakePgMapper.cancel(paymentKey, cancelAmount);
-        if (updated == 0) {
-            return new PgResult(PgStatus.FAILED, before.pgTxId(), before.amount(), before.canceledAmount(),
-                    "CANCEL_AMOUNT_EXCEEDED");
+        if (before.amount() - before.canceledAmount() != remaining) {
+            return PgResult.unknown("NOT_MATCHES_REFUNDABLE_AMOUNT");
         }
-        fakePgMapper.insertSettlementRecord(CHANNEL, "CANCEL", before.pgTxId(), paymentKey, cancelAmount, Kst.today());
-        FakePgMapper.FakePgPayment after = fakePgMapper.findByPaymentKey(paymentKey);
-        return new PgResult(mapStatus(after.status()), after.pgTxId(), after.amount(), after.canceledAmount(), after.status());
+        if (fakePgMapper.cancel(ref.paymentKey(), cancelAmount) == 0) {
+            return PgResult.failed("CANCEL_AMOUNT_EXCEEDED");
+        }
+        fakePgMapper.insertSettlementRecord(CHANNEL, "CANCEL", before.pgTxId(), ref.paymentKey(), cancelAmount, Kst.today());
+        return getPayment(ref);
+    }
+
+    /** 가짜 카드 등록창은 authKey 자리에 빌링키를 그대로 돌려준다 */
+    @Override
+    public IssuedBillingKey issueBillingKey(String authKey, String customerKey) {
+        FakePgMapper.FakeBillingKey key = fakePgMapper.findBillingKey(authKey);
+        if (key == null) {
+            throw new ApiException(ErrorCode.PAY_3010);
+        }
+        return new IssuedBillingKey(key.billingKey(), key.cardLabel());
     }
 
     @Override
     @Transactional
-    public PgResult chargeBillingKey(String billingKey, String paymentKey, long amount) {
+    public PgResult chargeBillingKey(String billingKey, String customerKey, PgRef ref, long amount, String orderName) {
         FakePgMapper.FakeBillingKey key = fakePgMapper.findBillingKey(billingKey);
         if (key == null || !"ISSUED".equals(key.status())) {
-            return new PgResult(PgStatus.FAILED, null, null, null, "UNKNOWN_BILLING_KEY");
+            return PgResult.failed("UNKNOWN_BILLING_KEY");
         }
         if (Boolean.TRUE.equals(key.alwaysDecline())) {
-            return new PgResult(PgStatus.FAILED, null, null, null, "CARD_DECLINED"); // 한도·정지 흉내 (5.3)
+            return PgResult.failed("CARD_DECLINED"); // 한도·정지 흉내 (5.3)
         }
-        String pgTxId = "FAKEA" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-        fakePgMapper.approve(CHANNEL, pgTxId, paymentKey, amount);
-        // 매입 기준일: 승인 당일로 단순화. shortcut: 실제 PG는 승인 다음 영업일 매입, 실 PG 연동 시 분리
-        fakePgMapper.insertSettlementRecord(CHANNEL, "PAYMENT", pgTxId, paymentKey, amount, Kst.today());
-        return new PgResult(PgStatus.APPROVED, pgTxId, amount, 0L, "APPROVED");
+        fakePgMapper.authenticate(CHANNEL, newTxId(), ref.paymentKey(), amount);
+        return confirm(ref, amount);
     }
 
-    private PgStatus mapStatus(String raw) {
-        return switch (raw) {
+    static String newTxId() {
+        return "FAKEA" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    }
+
+    private PgResult toResult(FakePgMapper.FakePgPayment p, String raw) {
+        PgStatus status = switch (p.status()) {
+            case "IN_PROGRESS" -> PgStatus.AUTHENTICATED;
             case "APPROVED" -> PgStatus.APPROVED;
             case "PARTIAL_CANCELED" -> PgStatus.PARTIAL_CANCELED;
             case "CANCELED" -> PgStatus.CANCELED;
             default -> PgStatus.UNKNOWN; // 모르는 상태값은 확인 중 (6.3)
         };
+        return new PgResult(status, null, p.pgTxId(), p.amount(), p.canceledAmount(), p.approvedAt(), raw);
     }
 }

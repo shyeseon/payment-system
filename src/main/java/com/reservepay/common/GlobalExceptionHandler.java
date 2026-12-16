@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /** 응답 형식 통일: code, message, action, traceId, details — 설계서 14장 */
 @RestControllerAdvice
@@ -30,6 +31,11 @@ public class GlobalExceptionHandler {
         e.getBindingResult().getFieldErrors()
                 .forEach(f -> details.put(f.getField(), f.getDefaultMessage()));
         return toResponse(ErrorCode.COM_0001, details);
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleNoResource(NoResourceFoundException e) {
+        return toResponse(ErrorCode.COM_0004, Map.of());
     }
 
     @ExceptionHandler(Exception.class)

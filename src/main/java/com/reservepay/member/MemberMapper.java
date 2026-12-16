@@ -19,6 +19,10 @@ public interface MemberMapper {
     @Select("SELECT * FROM member WHERE id = #{id}")
     Member findById(Long id);
 
+    /** PG에 넘기는 구매자 식별 키. 회원 ID처럼 유추 가능한 값은 쓰지 않는다 */
+    @Select("SELECT customer_key FROM member WHERE id = #{id}")
+    String findCustomerKey(Long id);
+
     @Select("SELECT count(*) FROM member")
     long count();
 

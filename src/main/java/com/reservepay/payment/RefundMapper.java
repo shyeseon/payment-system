@@ -43,9 +43,12 @@ public interface RefundMapper {
     @Update("UPDATE refund_request SET status = 'FAILED' WHERE id = #{id} AND status IN ('REQUESTED','RETRY_WAIT')")
     int markFailed(Long id);
 
+    /** 첫 시도 중 서버가 멈춰 REQUESTED로 남은 건도 포함 */
     @Select("""
             SELECT * FROM refund_request
-            WHERE status = 'RETRY_WAIT' AND next_retry_at <= now() ORDER BY next_retry_at LIMIT 50
+            WHERE (status = 'RETRY_WAIT' AND next_retry_at <= now())
+               OR (status = 'REQUESTED' AND created_at < now() - interval '2 minutes')
+            ORDER BY coalesce(next_retry_at, created_at) LIMIT 50
             """)
     List<RefundRequest> findRetryDue();
 

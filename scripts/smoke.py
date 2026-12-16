@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """전체 흐름 스모크 테스트.
 
-사용: docker compose up -d 후  python3 scripts/smoke.py
+사용: PG_CHANNELS=FAKE_A docker compose up -d 후  python3 scripts/smoke.py  (가짜 PG 전용)
 검증(1단계): 예약→결제→확정, 멱등성, 방문 확정 전액 환불, 노쇼 위약금, 늦은 취소 부분 환불,
       동시 예약(초과 예약 방지), 대사, 지급, 잔액 대사
 검증(2단계): 결제 비밀번호·일회용 인증 토큰, 카드(빌링키) 등록, 매장 자동결제 승인/거절/실패/환불,
@@ -11,12 +11,13 @@ import concurrent.futures
 import datetime
 import http.cookiejar
 import json
+import os
 import sys
 import urllib.request
 import uuid
 from zoneinfo import ZoneInfo
 
-BASE = "http://localhost:8080"
+BASE = os.environ.get("BASE_URL", "http://localhost:8080")
 PW = "password123!"
 KST = ZoneInfo("Asia/Seoul")
 
@@ -196,7 +197,7 @@ def main():
     print("== 매장 자동결제: 카드 등록 + 승인 ==")
     _, bk = customer.call("POST", "/fakepg/issue-billing-key", {"cardLabel": "스모크카드"})
     _, reg = customer.call("POST", "/api/v1/billing-keys",
-                           {"billingKey": bk["billingKey"], "cardLabel": "스모크카드"})
+                           {"authKey": bk["billingKey"]})
     check("카드(빌링키) 등록", "billingKeyId" in reg, reg)
     customer.call("POST", "/api/v1/push/subscriptions",
                   {"endpoint": "smoke-" + str(uuid.uuid4()), "subscriptionJson": "{}"})
@@ -235,6 +236,13 @@ def main():
     ap_entry = next((l for l in stl2["ledgers"] if l["orderId"] == ao1 and l["entryType"] == "AUTO_PAYMENT"), None)
     check("자동결제 원장: 금액 − 수수료 3%", ap_entry and ap_entry["net"] == 30000 - 900, ap_entry)
 
+    _, v1 = owner1.call("POST", f"/api/v1/owner/orders/{ao1}/visit")
+    _, ao1_detail = customer.call("GET", f"/api/v1/orders/{ao1}")
+    check("자동결제 후 방문 확정: 식사비가 아니라 예약금만 환불",
+          [r["amount"] for r in ao1_detail["refunds"]] == [paid_rest["depositPerPerson"]], ao1_detail["refunds"])
+    st, _ = customer.call("GET", "/api/v1/%61dmin/manual-reviews", expect_error=True)
+    check("인코딩한 주소로 운영자 권한 우회 차단", st == 403, st)
+
     print("== 혼합 결제(포인트+카드) + 환불 ==")
     ao2 = autopay_order()
     _, apr2 = owner1.call("POST", "/api/v1/owner/auto-payments", {"orderId": ao2, "amount": 10000})
@@ -255,7 +263,7 @@ def main():
     print("== 카드 거절 / 고객 거절 ==")
     _, bad_bk = customer.call("POST", "/fakepg/issue-billing-key",
                               {"cardLabel": "한도초과카드", "simulate": "DECLINE"})
-    customer.call("POST", "/api/v1/billing-keys", {"billingKey": bad_bk["billingKey"], "cardLabel": "한도초과카드"})
+    customer.call("POST", "/api/v1/billing-keys", {"authKey": bad_bk["billingKey"]})
     _, apr3 = owner1.call("POST", "/api/v1/owner/auto-payments", {"orderId": ao2, "amount": 5000})
     tok = auth_token(customer, "AUTO_PAY", apr3["requestId"], 5000)
     st, ap3 = customer.call("POST", f"/api/v1/auto-payments/{apr3['requestId']}/approve",
@@ -269,8 +277,8 @@ def main():
                               {"orderId": ao2, "amount": 5000}, expect_error=True)
     check("카드 교체 전 자동결제 차단", st == 409 and blocked.get("code") == "RSV-2006", blocked)
     _, bk2 = customer.call("POST", "/fakepg/issue-billing-key", {"cardLabel": "새카드"})
-    customer.call("POST", "/api/v1/billing-keys", {"billingKey": bk2["billingKey"], "cardLabel": "새카드"})
-    _, apr4 = owner1.call("POST", "/api/v1/owner/auto-payments", {"orderId": ao1, "amount": 7000})
+    customer.call("POST", "/api/v1/billing-keys", {"authKey": bk2["billingKey"]})
+    _, apr4 = owner1.call("POST", "/api/v1/owner/auto-payments", {"orderId": ao2, "amount": 7000})
     _, dec = customer.call("POST", f"/api/v1/auto-payments/{apr4['requestId']}/decline")
     check("고객 거절 → 요청 취소", dec["status"] == "DECLINED", dec)
 

@@ -2,12 +2,14 @@ package com.reservepay.autopay;
 
 import com.reservepay.config.AuthFilter;
 import com.reservepay.member.Member;
+import com.reservepay.member.MemberMapper;
+import com.reservepay.payment.PgClient;
+import com.reservepay.payment.PgRouter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.encrypt.TextEncryptor;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -29,29 +31,33 @@ public class BillingKeyController {
 
     private final BillingKeyMapper billingKeyMapper;
     private final TextEncryptor textEncryptor;
-    private final String pgChannel;
+    private final PgRouter pgRouter;
+    private final MemberMapper memberMapper;
 
     public BillingKeyController(BillingKeyMapper billingKeyMapper, TextEncryptor textEncryptor,
-                                @Value("${reservepay.pg.channel:FAKE_A}") String pgChannel) {
+                                PgRouter pgRouter, MemberMapper memberMapper) {
         this.billingKeyMapper = billingKeyMapper;
         this.textEncryptor = textEncryptor;
-        this.pgChannel = pgChannel;
+        this.pgRouter = pgRouter;
+        this.memberMapper = memberMapper;
     }
 
-    public record RegisterRequest(@NotBlank @Size(max = 64) String billingKey,
-                                  @NotBlank @Size(max = 50) String cardLabel) {}
+    /** authKey: 카드 등록창 인증 후 돌려받은 일회성 키. 빌링키 발급은 서버가 하고 화면에는 내려주지 않는다 */
+    public record RegisterRequest(@NotBlank @Size(max = 300) String authKey) {}
 
     @PostMapping
     public Map<String, Object> register(@RequestBody @Validated RegisterRequest req, HttpServletRequest request) {
         Member member = AuthFilter.requireMember(request);
+        PgClient pg = pgRouter.forNewPayment();
+        PgClient.IssuedBillingKey issued = pg.issueBillingKey(req.authKey(), memberMapper.findCustomerKey(member.id()));
         // 기존 활성 카드는 교체: 유니크 인덱스(활성 1장)와의 충돌을 피한다
         BillingKeyMapper.BillingKey active = billingKeyMapper.findActive(member.id());
         if (active != null) {
             billingKeyMapper.delete(active.id(), member.id());
         }
-        Long id = billingKeyMapper.insert(member.id(), pgChannel, textEncryptor.encrypt(req.billingKey()),
-                req.cardLabel());
-        return Map.of("billingKeyId", id, "cardLabel", req.cardLabel());
+        Long id = billingKeyMapper.insert(member.id(), pg.channel(), textEncryptor.encrypt(issued.billingKey()),
+                issued.cardLabel());
+        return Map.of("billingKeyId", id, "cardLabel", issued.cardLabel());
     }
 
     @GetMapping

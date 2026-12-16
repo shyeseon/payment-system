@@ -19,17 +19,20 @@ public interface PaymentMapper {
     Long insert(@Param("paymentKey") String paymentKey, @Param("orderId") Long orderId,
                 @Param("method") String method, @Param("amount") long amount, @Param("pgChannel") String pgChannel);
 
-    /** 자동결제(식사비): 빌링키 청구는 동기 확정이라 승인 상태로 바로 기록 — 설계서 5.3 */
+    /**
+     * 자동결제(식사비): 청구 전에 `확인 중`으로 먼저 기록한다.
+     * 청구 도중 서버가 멈추거나 응답을 못 받아도 이 결제 ID로 PG에 조회할 수 있다 — 설계서 5.3, 5.4
+     */
     @Select("""
             INSERT INTO payment(payment_key, order_id, kind, method, amount, remaining_cancelable, status,
-                                pg_channel, pg_tx_id, approved_at, capture_date)
-            VALUES (#{paymentKey}, #{orderId}, 'MEAL', 'CARD', #{amount}, #{amount}, 'APPROVED',
-                    #{pgChannel}, #{pgTxId}, now(), #{captureDate})
+                                pg_channel, confirming_reason, confirm_deadline, next_requery_at)
+            VALUES (#{paymentKey}, #{orderId}, 'MEAL', 'CARD', #{amount}, #{amount}, 'CONFIRMING',
+                    #{pgChannel}, 'CHARGE_REQUESTED', #{deadline}, #{nextRequeryAt})
             RETURNING id
             """)
-    Long insertApprovedMeal(@Param("paymentKey") String paymentKey, @Param("orderId") Long orderId,
+    Long insertMealCharging(@Param("paymentKey") String paymentKey, @Param("orderId") Long orderId,
                             @Param("amount") long amount, @Param("pgChannel") String pgChannel,
-                            @Param("pgTxId") String pgTxId, @Param("captureDate") LocalDate captureDate);
+                            @Param("deadline") Instant deadline, @Param("nextRequeryAt") Instant nextRequeryAt);
 
     @Select("SELECT * FROM payment WHERE payment_key = #{paymentKey}")
     Payment findByKey(String paymentKey);
@@ -40,14 +43,39 @@ public interface PaymentMapper {
     @Select("SELECT * FROM payment WHERE order_id = #{orderId} ORDER BY id DESC")
     List<Payment> findByOrderId(Long orderId);
 
+    /** 승인 요청 직전 기록: PG 결제 키를 남기고 `확인 중`으로 바꿔 좌석 만료와 겹치지 않게 한다 */
+    @Update("""
+            UPDATE payment SET status = 'CONFIRMING', pg_payment_key = #{pgPaymentKey},
+                   confirming_reason = 'CONFIRM_REQUESTED', confirm_deadline = #{deadline},
+                   next_requery_at = #{nextRequeryAt}, updated_at = now()
+            WHERE id = #{id} AND status = 'PENDING'
+            """)
+    int startConfirm(@Param("id") Long id, @Param("pgPaymentKey") String pgPaymentKey,
+                     @Param("deadline") Instant deadline, @Param("nextRequeryAt") Instant nextRequeryAt);
+
+    /** 좌석 선점 만료: 승인 요청이 시작된 결제(`확인 중`)는 건드리지 않음 (4.5) */
+    @Update("""
+            UPDATE payment SET status = 'FAILED', raw_response = '{"reason":"HOLD_EXPIRED"}'::jsonb, updated_at = now()
+            WHERE id = #{id} AND status = 'PENDING'
+            """)
+    int expirePending(Long id);
+
+    /** 웹훅 수신 시 재조회를 앞당김 (4.5) */
+    @Update("""
+            UPDATE payment SET next_requery_at = now()
+            WHERE id = #{id} AND status = 'CONFIRMING' AND next_requery_at IS NOT NULL
+            """)
+    int requeryNow(Long id);
+
     /** 결제 확정: 결제 ID와 상태 조건부 UPDATE — 설계서 6.7 */
     @Update("""
             UPDATE payment SET status = 'APPROVED', pg_tx_id = #{pgTxId}, approved_at = now(),
+                   pg_payment_key = coalesce(#{pgPaymentKey}, pg_payment_key),
                    capture_date = #{captureDate}, raw_response = #{raw}::jsonb,
                    confirming_reason = NULL, confirm_deadline = NULL, next_requery_at = NULL, updated_at = now()
             WHERE id = #{id} AND status IN ('PENDING','CONFIRMING')
             """)
-    int markApproved(@Param("id") Long id, @Param("pgTxId") String pgTxId,
+    int markApproved(@Param("id") Long id, @Param("pgPaymentKey") String pgPaymentKey, @Param("pgTxId") String pgTxId,
                      @Param("captureDate") LocalDate captureDate, @Param("raw") String raw);
 
     @Update("""
@@ -81,10 +109,10 @@ public interface PaymentMapper {
 
     @Select("""
             SELECT * FROM payment
-            WHERE status = 'CONFIRMING' AND next_requery_at IS NOT NULL AND next_requery_at <= now()
+            WHERE kind = #{kind} AND status = 'CONFIRMING' AND next_requery_at <= now()
             ORDER BY next_requery_at LIMIT 50
             """)
-    List<Payment> findRequeryDue();
+    List<Payment> findRequeryDue(String kind);
 
     // ---- 정산/잔액용 집계 ----
 

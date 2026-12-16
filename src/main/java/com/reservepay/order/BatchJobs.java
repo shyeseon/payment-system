@@ -66,10 +66,14 @@ public class BatchJobs {
                     continue; // 결제가 확인 중이면 좌석 선점을 풀지 않음 (4.5)
                 }
                 transactionTemplate.executeWithoutResult(tx -> {
+                    for (Payment p : payments) {
+                        if (Payment.PENDING.equals(p.status()) && paymentMapper.expirePending(p.id()) == 0) {
+                            tx.setRollbackOnly(); // 그사이 승인 요청이 시작됨 → 만료하지 않음
+                            return;
+                        }
+                    }
                     if (orderMapper.transition(order.id(), Order.PENDING_PAYMENT, Order.EXPIRED) > 0) {
                         restaurantMapper.releaseSeats(order.seatSlotId(), order.headcount());
-                        payments.stream().filter(p -> Payment.PENDING.equals(p.status()))
-                                .forEach(p -> paymentMapper.markFailed(p.id(), "{\"reason\":\"HOLD_EXPIRED\"}"));
                         supportMapper.insertHistory(order.id(), null, "HOLD_EXPIRED",
                                 Order.PENDING_PAYMENT, Order.EXPIRED, "SYSTEM", null);
                     }

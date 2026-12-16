@@ -1,6 +1,8 @@
 package com.reservepay.settlement;
 
 import com.reservepay.payment.PaymentMapper;
+import com.reservepay.payment.PgClient;
+import com.reservepay.payment.PgRouter;
 import com.reservepay.payment.RefundMapper;
 import com.reservepay.support.SupportMapper;
 import java.time.LocalDate;
@@ -10,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 대사 — 설계서 16.3.
@@ -23,17 +25,37 @@ public class ReconService {
     private final PaymentMapper paymentMapper;
     private final RefundMapper refundMapper;
     private final SupportMapper supportMapper;
+    private final PgRouter pgRouter;
+    private final TransactionTemplate transactionTemplate;
 
     public ReconService(SettlementMapper settlementMapper, PaymentMapper paymentMapper,
-                        RefundMapper refundMapper, SupportMapper supportMapper) {
+                        RefundMapper refundMapper, SupportMapper supportMapper, PgRouter pgRouter,
+                        TransactionTemplate transactionTemplate) {
         this.settlementMapper = settlementMapper;
         this.paymentMapper = paymentMapper;
         this.refundMapper = refundMapper;
         this.supportMapper = supportMapper;
+        this.pgRouter = pgRouter;
+        this.transactionTemplate = transactionTemplate;
     }
 
-    @Transactional
+    /** PG 거래 내역을 먼저 수집한다. 한 채널이라도 수집에 실패하면 대사하지 않는다(정상 건이 불일치로 보류되는 것을 막음) */
     public Map<String, Object> run(LocalDate date) {
+        Map<String, List<PgClient.PgTransaction>> collected = new HashMap<>();
+        for (PgClient pg : pgRouter.all()) {
+            pg.transactions(date).ifPresent(list -> collected.put(pg.channel(), list));
+        }
+        return transactionTemplate.execute(tx -> {
+            collected.forEach((channel, list) -> {
+                settlementMapper.deletePgRecords(channel, date);
+                list.forEach(t -> settlementMapper.insertPgRecord(channel, t.type(), t.pgTxId(),
+                        t.paymentKey().length() <= 32 ? t.paymentKey() : null, t.amount(), date));
+            });
+            return reconcile(date);
+        });
+    }
+
+    private Map<String, Object> reconcile(LocalDate date) {
         settlementMapper.deleteReconResults(date); // 재실행 가능하게 그날 결과를 다시 만든다
         int mismatches = 0;
         mismatches += reconPayments(date);
@@ -96,14 +118,15 @@ public class ReconService {
         List<RefundMapper.CancelSettleRow> internal = refundMapper.findRefundsDoneOn(date);
         List<SettlementMapper.PgRecord> pgRecords = settlementMapper.findPgRecords(date, "CANCEL");
 
-        // 같은 결제에 부분취소가 여러 번일 수 있어 (거래번호, 금액) 묶음으로 맞춘다
+        // 같은 결제에 부분취소가 여러 번일 수 있어 (결제 ID, 금액) 묶음으로 맞춘다.
+        // 토스는 취소마다 거래번호가 새로 생기므로 거래번호 대신 결제 ID를 쓴다
         Map<String, Integer> pgCount = new HashMap<>();
         for (SettlementMapper.PgRecord r : pgRecords) {
-            pgCount.merge(r.pgTxId() + ":" + r.amount(), 1, Integer::sum);
+            pgCount.merge(r.paymentKey() + ":" + r.amount(), 1, Integer::sum);
         }
         int mismatches = 0;
         for (RefundMapper.CancelSettleRow row : internal) {
-            String key = row.pgTxId() + ":" + row.amount();
+            String key = row.paymentKey() + ":" + row.amount();
             Integer remain = pgCount.get(key);
             if (remain == null || remain == 0) {
                 record(date, "CANCEL", row.paymentKey(), row.pgTxId(), "CANCEL_MISSING",
@@ -115,9 +138,9 @@ public class ReconService {
             }
         }
         for (SettlementMapper.PgRecord r : pgRecords) {
-            Integer remain = pgCount.get(r.pgTxId() + ":" + r.amount());
+            Integer remain = pgCount.get(r.paymentKey() + ":" + r.amount());
             if (remain != null && remain > 0) {
-                pgCount.put(r.pgTxId() + ":" + r.amount(), remain - 1);
+                pgCount.put(r.paymentKey() + ":" + r.amount(), remain - 1);
                 record(date, "CANCEL", r.paymentKey(), r.pgTxId(), "ONLY_PG", "내부 환불 내역 없음", null);
                 mismatches++;
             }

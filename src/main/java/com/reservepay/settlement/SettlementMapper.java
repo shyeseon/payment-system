@@ -83,6 +83,16 @@ public interface SettlementMapper {
     @Select("SELECT id, pg_channel, record_type, pg_tx_id, payment_key, amount, settled_date FROM pg_settlement_record WHERE settled_date = #{date} AND record_type = #{type}")
     List<PgRecord> findPgRecords(@Param("date") LocalDate date, @Param("type") String type);
 
+    @Update("DELETE FROM pg_settlement_record WHERE pg_channel = #{channel} AND settled_date = #{date}")
+    int deletePgRecords(@Param("channel") String channel, @Param("date") LocalDate date);
+
+    @Update("""
+            INSERT INTO pg_settlement_record(pg_channel, record_type, pg_tx_id, payment_key, amount, settled_date)
+            VALUES (#{channel}, #{type}, #{pgTxId}, #{paymentKey}, #{amount}, #{date})
+            """)
+    int insertPgRecord(@Param("channel") String channel, @Param("type") String type, @Param("pgTxId") String pgTxId,
+                       @Param("paymentKey") String paymentKey, @Param("amount") long amount, @Param("date") LocalDate date);
+
     @Select("""
             INSERT INTO recon_result(recon_date, record_type, payment_key, pg_tx_id, status, detail)
             VALUES (#{reconDate}, #{recordType}, #{paymentKey}, #{pgTxId}, #{status}, #{detail})
