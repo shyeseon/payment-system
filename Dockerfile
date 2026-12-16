@@ -1,5 +1,5 @@
 # 빌드 단계
-FROM eclipse-temurin:21-jdk AS build
+FROM eclipse-temurin:27-jdk AS build
 WORKDIR /app
 COPY gradlew ./
 COPY gradle gradle
@@ -10,7 +10,7 @@ COPY src src
 RUN ./gradlew --no-daemon bootJar -x test
 
 # 실행 단계
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:27-jre
 WORKDIR /app
 COPY --from=build /app/build/libs/*.jar app.jar
 EXPOSE 8080
