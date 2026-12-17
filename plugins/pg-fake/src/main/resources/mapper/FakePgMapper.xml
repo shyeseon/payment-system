@@ -3,7 +3,7 @@
 <mapper namespace="com.reservepay.pgfake.mapper.FakePgMapper">
 
     <sql id="fakePgPaymentColumns">
-        id, pg_channel, pg_tx_id, payment_key, amount, canceled_amount, status, approved_at
+        id, pg_channel, pg_tx_id, payment_key, amount, canceled_amount, status, approved_at, installment_months
     </sql>
 
     <sql id="fakeBillingKeyColumns">
@@ -11,8 +11,8 @@
     </sql>
 
     <select id="authenticate" resultType="long" affectData="true" flushCache="true">
-        INSERT INTO fake_pg_payment(pg_channel, pg_tx_id, payment_key, amount, status)
-        VALUES (#{pgChannel}, #{pgTxId}, #{paymentKey}, #{amount}, 'IN_PROGRESS') RETURNING id
+        INSERT INTO fake_pg_payment(pg_channel, pg_tx_id, payment_key, amount, status, installment_months)
+        VALUES (#{pgChannel}, #{pgTxId}, #{paymentKey}, #{amount}, 'IN_PROGRESS', #{installmentMonths}) RETURNING id
     </select>
 
     <update id="confirm">

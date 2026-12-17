@@ -25,9 +25,13 @@ public interface Deposits {
 
     List<RefundView> refunds(Long orderId);
 
-    record Deposit(Long paymentId, String paymentKey, String pgChannel, long remainingCancelable) {}
+    /** maxInstallmentMonths: 결제창에서 고를 수 있는 최대 할부 개월. 0이면 일시불만 */
+    record Deposit(Long paymentId, String paymentKey, String pgChannel, long remainingCancelable,
+                   int maxInstallmentMonths) {}
 
-    record PaymentView(String paymentKey, Long amount, String status, String method, Long remainingCancelable) {}
+    /** installmentMonths: 고객이 고른 할부 개월. 0은 일시불, 승인 전이면 null */
+    record PaymentView(String paymentKey, Long amount, String status, String method, Long remainingCancelable,
+                       Integer installmentMonths) {}
 
     record RefundView(Long amount, String reason, String status) {
 

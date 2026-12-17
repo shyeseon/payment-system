@@ -2,6 +2,7 @@ package com.reservepay.pgtoss.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.reservepay.contracts.pg.PgClient.PgRef;
@@ -57,6 +58,15 @@ class TossPgClientTest {
     @AfterEach
     void stop() {
         server.stop(0);
+    }
+
+    @Test
+    void 할부_개월을_읽고_카드가_아니면_비워_둔다() {
+        assertNull(client.confirm(REF, 20_000).installmentMonths());
+        response = DONE.replace("\"totalAmount\"", "\"card\":{\"installmentPlanMonths\":3},\"totalAmount\"");
+        assertEquals(3, client.confirm(REF, 20_000).installmentMonths());
+        response = DONE.replace("\"totalAmount\"", "\"card\":null,\"totalAmount\"");
+        assertNull(client.confirm(REF, 20_000).installmentMonths());
     }
 
     @Test

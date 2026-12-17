@@ -23,12 +23,12 @@ public class FakeCheckoutService {
         this.events = events;
     }
 
-    public Map<String, Object> checkout(String paymentKey, long amount, String simulate) {
+    public Map<String, Object> checkout(String paymentKey, long amount, String simulate, int installmentMonths) {
         if ("FAIL".equals(simulate)) {
             return Map.of("status", "FAILED", "message", "카드사 거절 (시뮬레이션)");
         }
         String pgTxId = FakePgClient.newTxId();
-        fakePgMapper.authenticate(FakePgClient.CHANNEL, pgTxId, paymentKey, amount);
+        fakePgMapper.authenticate(FakePgClient.CHANNEL, pgTxId, paymentKey, amount, installmentMonths);
         return Map.of("status", "IN_PROGRESS", "pgTxId", pgTxId);
     }
 

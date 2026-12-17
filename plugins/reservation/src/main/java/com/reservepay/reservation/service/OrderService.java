@@ -344,6 +344,7 @@ public class OrderService {
             Deposit deposit = deposits.find(order.id());
             result.put("paymentKey", deposit == null ? null : deposit.paymentKey());
             result.put("pgChannel", deposit == null ? null : deposit.pgChannel());
+            result.put("maxInstallmentMonths", deposit == null ? 0 : deposit.maxInstallmentMonths());
             result.put("holdExpiresAt", order.holdExpiresAt());
         }
         return result;

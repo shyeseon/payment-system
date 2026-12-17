@@ -169,7 +169,7 @@ public class TossPgClient implements PgClient {
             long total = p.path("totalAmount").asLong();
             return new PgResult(mapStatus(p.path("status").asString("")), text(p, "paymentKey"),
                     text(p, "lastTransactionKey"), total, total - p.path("balanceAmount").asLong(),
-                    instant(text(p, "approvedAt")), text(p, "status"));
+                    instant(text(p, "approvedAt")), installmentMonths(p), text(p, "status"));
         }
         // 5xx·429·인증 오류·미확정 코드는 결과를 모르는 것이지 실패가 아니다 (9.3)
         boolean unresolved = res.status() >= 500 || res.status() == 429 || res.status() == 401
@@ -226,6 +226,12 @@ public class TossPgClient implements PgClient {
     private static String text(JsonNode node, String field) {
         JsonNode v = node.path(field);
         return v.isMissingNode() || v.isNull() ? null : v.asString();
+    }
+
+    /** 카드 결제가 아니면 card가 null */
+    private static Integer installmentMonths(JsonNode payment) {
+        JsonNode months = payment.path("card").path("installmentPlanMonths");
+        return months.isNumber() ? months.asInt() : null;
     }
 
     private static Instant instant(String iso) {

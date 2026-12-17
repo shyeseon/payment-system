@@ -9,7 +9,8 @@ public record Payment(Long id, String paymentKey, Long orderId, String kind, Str
                       Long remainingCancelable, String status, String pgChannel, String pgTxId,
                       Instant approvedAt, LocalDate captureDate, String confirmingReason,
                       Instant confirmDeadline, Instant nextRequeryAt, Integer requeryCount, String rawResponse,
-                      Instant createdAt, Instant updatedAt, String pgPaymentKey) {
+                      Instant createdAt, Instant updatedAt, String pgPaymentKey,
+                      Integer maxInstallmentMonths, Integer installmentMonths) {
 
     public static final String KIND_DEPOSIT = "DEPOSIT";
     public static final String KIND_MEAL = "MEAL";

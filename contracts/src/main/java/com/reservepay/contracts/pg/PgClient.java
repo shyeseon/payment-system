@@ -59,10 +59,11 @@ public interface PgClient {
     /** type: PAYMENT | CANCEL */
     record PgTransaction(String type, String pgTxId, String paymentKey, long amount) {}
 
+    /** installmentMonths: 실제 할부 개월. 0은 일시불, PG가 알려 주지 않으면 null */
     record PgResult(PgStatus status, String pgPaymentKey, String pgTxId, Long amount, Long canceledAmount,
-                    Instant approvedAt, String raw) {
+                    Instant approvedAt, Integer installmentMonths, String raw) {
         public static PgResult of(PgStatus status, String raw) {
-            return new PgResult(status, null, null, null, null, null, raw);
+            return new PgResult(status, null, null, null, null, null, null, raw);
         }
         public static PgResult notFound() {
             return of(PgStatus.NOT_FOUND, null);

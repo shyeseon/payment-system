@@ -102,7 +102,7 @@ public class FakePgClient implements PgClient {
         if (Boolean.TRUE.equals(key.alwaysDecline())) {
             return PgResult.failed("CARD_DECLINED"); // 한도·정지 흉내 (5.3)
         }
-        fakePgMapper.authenticate(CHANNEL, newTxId(), ref.paymentKey(), amount);
+        fakePgMapper.authenticate(CHANNEL, newTxId(), ref.paymentKey(), amount, 0);
         return confirm(ref, amount);
     }
 
@@ -124,6 +124,7 @@ public class FakePgClient implements PgClient {
             case "CANCELED" -> PgStatus.CANCELED;
             default -> PgStatus.UNKNOWN; // 모르는 상태값은 확인 중 (6.3)
         };
-        return new PgResult(status, null, p.pgTxId(), p.amount(), p.canceledAmount(), p.approvedAt(), raw);
+        return new PgResult(status, null, p.pgTxId(), p.amount(), p.canceledAmount(), p.approvedAt(),
+                p.installmentMonths(), raw);
     }
 }

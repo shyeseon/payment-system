@@ -7,7 +7,8 @@ import org.apache.ibatis.annotations.Param;
 public interface FakePgMapper {
 
     Long authenticate(@Param("pgChannel") String pgChannel, @Param("pgTxId") String pgTxId,
-                 @Param("paymentKey") String paymentKey, @Param("amount") long amount);
+                 @Param("paymentKey") String paymentKey, @Param("amount") long amount,
+                 @Param("installmentMonths") int installmentMonths);
 
     int confirm(String paymentKey);
 

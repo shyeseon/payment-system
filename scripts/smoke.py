@@ -6,7 +6,7 @@
       동시 예약(초과 예약 방지), 대사, 지급, 잔액 대사
 검증(2단계): 결제 비밀번호·일회용 인증 토큰, 카드(빌링키) 등록, 매장 자동결제 승인/거절/실패/환불,
       포인트 적립·혼합 결제·복구, 5회 실패 잠금과 해제
-검증(설정): 식당 등록과 정책 변경, 좌석 설정
+검증(설정): 식당 등록과 정책 변경, 좌석 설정, 할부 제한
 """
 import concurrent.futures
 import datetime
@@ -309,7 +309,7 @@ def main():
                           {"password": "123456", "targetType": "ORDER", "targetId": 1, "amount": 1})
     check("해제 후 인증 성공", st == 200)
 
-    print("== 식당 설정 ==")
+    print("== 식당 설정 + 할부 ==")
     owner3 = Client()
     email = f"owner-{uuid.uuid4().hex[:8]}@demo.io"
     owner3.call("POST", "/api/v1/members/signup", {"email": email, "password": PW, "name": "최사장", "role": "OWNER"})
@@ -330,19 +330,28 @@ def main():
     _, new_slots = customer.call("GET", f"/api/v1/restaurants/{mine['restaurantId']}/slots?date={tomorrow}")
     new_slot = new_slots[0]["slotId"]
 
-    def reserve(headcount, **extra):
+    def reserve(headcount, months, **extra):
         st, o = customer.call("POST", "/api/v1/orders", {"slotId": new_slot, "headcount": headcount,
                               "idempotencyKey": str(uuid.uuid4()), "method": "CARD", **extra}, expect_error=True)
         if st != 200:
             return o
-        customer.call("POST", "/fakepg/checkout", {"paymentKey": o["paymentKey"], "amount": o["depositAmount"]})
+        customer.call("POST", "/fakepg/checkout", {"paymentKey": o["paymentKey"], "amount": o["depositAmount"],
+                                                   "installmentMonths": months})
         confirm_payment(customer, o["orderId"], o["depositAmount"])
         return o
 
-    big = reserve(2)
-    no_auto = reserve(1, autoPay=True)
+    big = reserve(2, 3)
+    _, big_detail = customer.call("GET", f"/api/v1/orders/{big['orderId']}")
+    check("5만원 이상은 6개월까지, 실제 개월 수 저장",
+          big["maxInstallmentMonths"] == 6 and big_detail["payments"][0]["installmentMonths"] == 3, big_detail)
+    check("5만원 미만은 일시불만", reserve(1, 0)["maxInstallmentMonths"] == 0)
+    over = reserve(2, 12)
+    _, queue = admin.call("GET", "/api/v1/admin/manual-reviews?status=OPEN")
+    check("허용한 개월을 넘긴 할부는 수동 확인 큐로",
+          over["maxInstallmentMonths"] == 6 and any(q["kind"] == "INSTALLMENT_OVER_LIMIT" for q in queue), queue)
+    no_auto = reserve(1, 0, autoPay=True)
     check("자동결제를 쓰지 않는 식당은 신청 거절", no_auto.get("code") == "RSV-2010", no_auto)
-    st, bad = owner3.call("PUT", f"/api/v1/owner/slots/{new_slot}", {"totalSeats": 1}, expect_error=True)
+    st, bad = owner3.call("PUT", f"/api/v1/owner/slots/{new_slot}", {"totalSeats": 4}, expect_error=True)
     check("예약된 좌석보다 적게 줄일 수 없음", st == 409 and bad.get("code") == "RSV-2009", bad)
     owner3.call("PUT", f"/api/v1/owner/slots/{new_slots[1]['slotId']}", {"totalSeats": 0})
     st, full = customer.call("POST", "/api/v1/orders", {"slotId": new_slots[1]["slotId"], "headcount": 1,

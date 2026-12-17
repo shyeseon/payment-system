@@ -29,7 +29,8 @@ public class FakePgController {
 
     @PostMapping("/checkout")
     public Map<String, Object> checkout(@RequestBody @Validated CheckoutRequest req) {
-        return checkoutService.checkout(req.paymentKey(), req.amount(), req.simulate());
+        return checkoutService.checkout(req.paymentKey(), req.amount(), req.simulate(),
+                req.installmentMonths() == null ? 0 : req.installmentMonths());
     }
 
     @PostMapping("/issue-billing-key")

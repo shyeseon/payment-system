@@ -65,7 +65,7 @@ public class CardChargesAdapter implements CardCharges {
     @Override
     public boolean approve(Charge charge, PgResult result) {
         return paymentMapper.markApproved(charge.paymentId(), result.pgPaymentKey(), result.pgTxId(),
-                PaymentService.captureDate(result), PaymentService.rawJson(result)) > 0;
+                PaymentService.captureDate(result), result.installmentMonths(), PaymentService.rawJson(result)) > 0;
     }
 
     @Override

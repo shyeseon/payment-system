@@ -5,12 +5,14 @@
     <sql id="paymentColumns">
         id, payment_key, order_id, kind, method, amount, remaining_cancelable, status, pg_channel, pg_tx_id,
         approved_at, capture_date, confirming_reason, confirm_deadline, next_requery_at, requery_count,
-        raw_response, created_at, updated_at, pg_payment_key
+        raw_response, created_at, updated_at, pg_payment_key, max_installment_months, installment_months
     </sql>
 
     <select id="insert" resultType="long" affectData="true" flushCache="true">
-        INSERT INTO payment(payment_key, order_id, kind, method, amount, remaining_cancelable, status, pg_channel)
-        VALUES (#{paymentKey}, #{orderId}, 'DEPOSIT', #{method}, #{amount}, #{amount}, 'PENDING', #{pgChannel})
+        INSERT INTO payment(payment_key, order_id, kind, method, amount, remaining_cancelable, status, pg_channel,
+                            max_installment_months)
+        VALUES (#{paymentKey}, #{orderId}, 'DEPOSIT', #{method}, #{amount}, #{amount}, 'PENDING', #{pgChannel},
+                #{maxInstallmentMonths})
         RETURNING id
     </select>
 
@@ -54,7 +56,7 @@
     <update id="markApproved">
         UPDATE payment SET status = 'APPROVED', pg_tx_id = #{pgTxId}, approved_at = now(),
                pg_payment_key = coalesce(#{pgPaymentKey}, pg_payment_key),
-               capture_date = #{captureDate}, raw_response = #{raw}::jsonb,
+               capture_date = #{captureDate}, installment_months = #{installmentMonths}, raw_response = #{raw}::jsonb,
                confirming_reason = NULL, confirm_deadline = NULL, next_requery_at = NULL, updated_at = now()
         WHERE id = #{id} AND status IN ('PENDING','CONFIRMING')
     </update>

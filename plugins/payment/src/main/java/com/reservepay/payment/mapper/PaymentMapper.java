@@ -10,7 +10,8 @@ import org.apache.ibatis.annotations.Param;
 public interface PaymentMapper {
 
     Long insert(@Param("paymentKey") String paymentKey, @Param("orderId") Long orderId,
-                @Param("method") String method, @Param("amount") long amount, @Param("pgChannel") String pgChannel);
+                @Param("method") String method, @Param("amount") long amount, @Param("pgChannel") String pgChannel,
+                @Param("maxInstallmentMonths") int maxInstallmentMonths);
 
     /**
      * 자동결제(식사비): 청구 전에 `확인 중`으로 먼저 기록한다.
@@ -38,7 +39,8 @@ public interface PaymentMapper {
 
     /** 결제 확정: 결제 ID와 상태 조건부 UPDATE — 명세 6.7 */
     int markApproved(@Param("id") Long id, @Param("pgPaymentKey") String pgPaymentKey, @Param("pgTxId") String pgTxId,
-                     @Param("captureDate") LocalDate captureDate, @Param("raw") String raw);
+                     @Param("captureDate") LocalDate captureDate, @Param("installmentMonths") Integer installmentMonths,
+                     @Param("raw") String raw);
 
     int markFailed(@Param("id") Long id, @Param("raw") String raw);
 

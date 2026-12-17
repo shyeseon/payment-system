@@ -175,7 +175,7 @@ public class PaymentService {
     private boolean confirmOrder(OrderInfo order, Payment payment, PgResult result) {
         return Boolean.TRUE.equals(transactionTemplate.execute(tx -> {
             if (paymentMapper.markApproved(payment.id(), result.pgPaymentKey(), result.pgTxId(),
-                    captureDate(result), rawJson(result)) == 0) {
+                    captureDate(result), result.installmentMonths(), rawJson(result)) == 0) {
                 return false;
             }
             if (!reservations.confirmPaid(order.id())) {
@@ -184,6 +184,11 @@ public class PaymentService {
             }
             operationLog.history(order.id(), payment.id(), "PAYMENT_APPROVED",
                     OrderStatus.PENDING_PAYMENT, OrderStatus.CONFIRMED, "PG:" + payment.pgChannel(), result.pgTxId());
+            if (result.installmentMonths() != null && result.installmentMonths() > payment.maxInstallmentMonths()) {
+                // 제한은 결제창에만 걸려 있어 화면을 조작하면 넘을 수 있다. 받는 금액은 같으므로 취소하지 않고 알린다
+                operationLog.review("INSTALLMENT_OVER_LIMIT", "PAYMENT", payment.id(),
+                        "허용 " + payment.maxInstallmentMonths() + "개월 / 실제 " + result.installmentMonths() + "개월");
+            }
             notifications.send(order.memberId(), "예약 확정",
                     "예약금 " + payment.amount() + "원 결제가 완료되어 예약이 확정되었습니다.");
             return true;
