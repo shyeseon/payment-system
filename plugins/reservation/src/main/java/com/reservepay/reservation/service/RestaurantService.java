@@ -26,7 +26,8 @@ public class RestaurantService {
             RestaurantPolicy policy = restaurantMapper.findCurrentPolicy(r.id());
             return Map.<String, Object>of(
                     "id", r.id(), "name", r.name(),
-                    "depositPerPerson", policy == null ? 0 : policy.depositPerPerson());
+                    "depositPerPerson", policy == null ? 0 : policy.depositPerPerson(),
+                    "autoPayEnabled", policy == null || policy.autoPayEnabled());
         }).toList();
     }
 

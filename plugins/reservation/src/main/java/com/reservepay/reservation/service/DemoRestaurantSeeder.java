@@ -22,9 +22,9 @@ public class DemoRestaurantSeeder {
     @EventListener
     public void seed(DemoMembersCreated event) {
         Long r1 = restaurantMapper.insert(event.ownerIds().get(0), "스시 오마카세 하나");
-        restaurantMapper.insertPolicy(r1, 20_000);   // 1인당 예약금 2만원
+        restaurantMapper.insertPolicy(r1, 20_000, true);   // 1인당 예약금 2만원
         Long r2 = restaurantMapper.insert(event.ownerIds().get(1), "동네 파스타");
-        restaurantMapper.insertPolicy(r2, 0);        // 예약금 없는 식당 (4.6)
+        restaurantMapper.insertPolicy(r2, 0, true);        // 예약금 없는 식당 (4.6)
 
         // 오늘부터 7일간 18:00 / 20:00 슬롯, 좌석 20
         LocalDate today = Kst.today();

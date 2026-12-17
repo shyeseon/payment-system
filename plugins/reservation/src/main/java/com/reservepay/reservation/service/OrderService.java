@@ -94,6 +94,9 @@ public class OrderService {
         if (deposit == 0 && orderMapper.countActiveNoDeposit(memberId) >= NO_DEPOSIT_MAX_ACTIVE) {
             throw new ApiException(ReservationErrors.RSV_2005);
         }
+        if (autoPay && policy != null && !policy.autoPayEnabled()) {
+            throw new ApiException(ReservationErrors.RSV_2010); // 식당이 자동결제를 쓰지 않음 (6.4)
+        }
         if (autoPay && !canAutoPay(memberId)) {
             // 자동결제 신청 조건: 카드 등록 + 푸시 구독. 없으면 안내하고 현장 결제로 (5.2)
             throw new ApiException(SharedErrors.RSV_2006);

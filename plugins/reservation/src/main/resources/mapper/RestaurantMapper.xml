@@ -7,7 +7,7 @@
     </sql>
 
     <sql id="restaurantPolicyColumns">
-        id, restaurant_id, deposit_per_person, created_at
+        id, restaurant_id, deposit_per_person, auto_pay_enabled, created_at
     </sql>
 
     <sql id="seatSlotColumns">
@@ -30,6 +30,10 @@
         INSERT INTO restaurant(owner_member_id, name) VALUES (#{ownerMemberId}, #{name}) RETURNING id
     </select>
 
+    <update id="rename">
+        UPDATE restaurant SET name = #{name} WHERE id = #{id}
+    </update>
+
     <select id="findCurrentPolicy" resultType="com.reservepay.reservation.model.RestaurantPolicy">
         SELECT <include refid="restaurantPolicyColumns"/> FROM restaurant_policy
         WHERE restaurant_id = #{restaurantId}
@@ -37,7 +41,8 @@
     </select>
 
     <select id="insertPolicy" resultType="long" affectData="true" flushCache="true">
-        INSERT INTO restaurant_policy(restaurant_id, deposit_per_person) VALUES (#{restaurantId}, #{depositPerPerson}) RETURNING id
+        INSERT INTO restaurant_policy(restaurant_id, deposit_per_person, auto_pay_enabled)
+        VALUES (#{restaurantId}, #{depositPerPerson}, #{autoPayEnabled}) RETURNING id
     </select>
 
     <select id="findSlots" resultType="com.reservepay.reservation.model.SeatSlot">
@@ -53,6 +58,17 @@
     <select id="insertSlot" resultType="long" affectData="true" flushCache="true">
         INSERT INTO seat_slot(restaurant_id, slot_at, total_seats) VALUES (#{restaurantId}, #{slotAt}, #{totalSeats}) RETURNING id
     </select>
+
+    <insert id="insertSlots">
+        INSERT INTO seat_slot(restaurant_id, slot_at, total_seats) VALUES
+        <foreach item="slotAt" collection="slotAts" separator=",">(#{restaurantId}, #{slotAt}, #{totalSeats})</foreach>
+        ON CONFLICT (restaurant_id, slot_at) DO NOTHING
+    </insert>
+
+    <update id="updateTotalSeats">
+        UPDATE seat_slot SET total_seats = #{totalSeats}
+        WHERE id = #{slotId} AND restaurant_id = #{restaurantId} AND reserved_count &lt;= #{totalSeats}
+    </update>
 
     <update id="holdSeats">
         UPDATE seat_slot SET reserved_count = reserved_count + #{count}

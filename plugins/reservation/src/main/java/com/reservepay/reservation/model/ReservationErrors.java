@@ -15,5 +15,12 @@ public final class ReservationErrors {
     public static final ErrorCode RSV_2007 = new ErrorCode("RSV-2007", 409, "아직 예약 시간 전입니다.",
             "예약 시간이 지난 뒤 다시 시도해 주세요.", Retry.NO);
 
+    public static final ErrorCode RSV_2008 = new ErrorCode("RSV-2008", 409, "이미 등록한 식당이 있습니다.",
+            "계정 하나에 식당 하나만 등록할 수 있습니다.", Retry.NO);
+    public static final ErrorCode RSV_2009 = new ErrorCode("RSV-2009", 409, "이미 예약된 좌석보다 적게 줄일 수 없습니다.",
+            "예약된 좌석 수를 확인해 주세요.", Retry.NO);
+    public static final ErrorCode RSV_2010 = new ErrorCode("RSV-2010", 409, "이 식당은 자동결제를 사용하지 않습니다.",
+            "자동결제 없이 예약해 주세요.", Retry.NO);
+
     private ReservationErrors() {}
 }

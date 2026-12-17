@@ -6,6 +6,7 @@
       동시 예약(초과 예약 방지), 대사, 지급, 잔액 대사
 검증(2단계): 결제 비밀번호·일회용 인증 토큰, 카드(빌링키) 등록, 매장 자동결제 승인/거절/실패/환불,
       포인트 적립·혼합 결제·복구, 5회 실패 잠금과 해제
+검증(설정): 식당 등록과 정책 변경, 좌석 설정
 """
 import concurrent.futures
 import datetime
@@ -307,6 +308,52 @@ def main():
     st, _ = customer.call("POST", "/api/v1/payment-auth/confirmations",
                           {"password": "123456", "targetType": "ORDER", "targetId": 1, "amount": 1})
     check("해제 후 인증 성공", st == 200)
+
+    print("== 식당 설정 ==")
+    owner3 = Client()
+    email = f"owner-{uuid.uuid4().hex[:8]}@demo.io"
+    owner3.call("POST", "/api/v1/members/signup", {"email": email, "password": PW, "name": "최사장", "role": "OWNER"})
+    owner3.login(email)
+    policy = {"depositPerPerson": 30000, "autoPayEnabled": False}
+    st, bad = owner3.call("POST", "/api/v1/owner/restaurant",
+                          {"name": "새 식당", "policy": {**policy, "depositPerPerson": 4500}}, expect_error=True)
+    check("허용 범위를 벗어난 예약금 거절", st == 400 and "depositPerPerson" in bad["details"], bad)
+    _, mine = owner3.call("POST", "/api/v1/owner/restaurant", {"name": "새 식당", "policy": policy})
+    check("식당 등록", mine.get("depositPerPerson") == 30000, mine)
+    st, bad = owner3.call("POST", "/api/v1/owner/restaurant", {"name": "둘째 식당", "policy": policy}, expect_error=True)
+    check("계정 하나에 식당 하나", st == 409 and bad.get("code") == "RSV-2008", bad)
+    slots_req = {"from": tomorrow, "to": (today + datetime.timedelta(days=2)).isoformat(),
+                 "times": ["12:00", "18:30"], "totalSeats": 10}
+    _, made = owner3.call("POST", "/api/v1/owner/slots", slots_req)
+    _, again = owner3.call("POST", "/api/v1/owner/slots", slots_req)
+    check("좌석 일괄 등록, 있는 시간대는 건너뜀", made.get("created") == 4 and again.get("created") == 0, (made, again))
+    _, new_slots = customer.call("GET", f"/api/v1/restaurants/{mine['restaurantId']}/slots?date={tomorrow}")
+    new_slot = new_slots[0]["slotId"]
+
+    def reserve(headcount, **extra):
+        st, o = customer.call("POST", "/api/v1/orders", {"slotId": new_slot, "headcount": headcount,
+                              "idempotencyKey": str(uuid.uuid4()), "method": "CARD", **extra}, expect_error=True)
+        if st != 200:
+            return o
+        customer.call("POST", "/fakepg/checkout", {"paymentKey": o["paymentKey"], "amount": o["depositAmount"]})
+        confirm_payment(customer, o["orderId"], o["depositAmount"])
+        return o
+
+    big = reserve(2)
+    no_auto = reserve(1, autoPay=True)
+    check("자동결제를 쓰지 않는 식당은 신청 거절", no_auto.get("code") == "RSV-2010", no_auto)
+    st, bad = owner3.call("PUT", f"/api/v1/owner/slots/{new_slot}", {"totalSeats": 1}, expect_error=True)
+    check("예약된 좌석보다 적게 줄일 수 없음", st == 409 and bad.get("code") == "RSV-2009", bad)
+    owner3.call("PUT", f"/api/v1/owner/slots/{new_slots[1]['slotId']}", {"totalSeats": 0})
+    st, full = customer.call("POST", "/api/v1/orders", {"slotId": new_slots[1]["slotId"], "headcount": 1,
+                             "idempotencyKey": str(uuid.uuid4())}, expect_error=True)
+    check("좌석을 0으로 닫은 시간대는 예약 불가", full.get("code") == "RSV-2001", full)
+    st, _ = owner2.call("PUT", f"/api/v1/owner/slots/{new_slot}", {"totalSeats": 20}, expect_error=True)
+    check("남의 식당 좌석 변경 차단", st == 404, st)
+    _, changed = owner3.call("PUT", "/api/v1/owner/restaurant/policy", {**policy, "depositPerPerson": 10000})
+    _, big_after = customer.call("GET", f"/api/v1/orders/{big['orderId']}")
+    check("정책을 바꿔도 기존 예약금은 그대로",
+          changed["depositPerPerson"] == 10000 and big_after["depositAmount"] == 60000, big_after)
 
     print("== 대사 / 지급 / 잔액 ==")
     _, recon = admin.call("POST", f"/api/v1/admin/batch/recon?date={today}")
