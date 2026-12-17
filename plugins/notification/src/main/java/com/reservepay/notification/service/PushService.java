@@ -2,7 +2,10 @@ package com.reservepay.notification.service;
 
 import com.reservepay.contracts.AutoPayRequirement;
 import com.reservepay.contracts.event.DemoMembersCreated;
+import com.reservepay.core.exception.ApiException;
+import com.reservepay.core.exception.ErrorCode;
 import com.reservepay.notification.mapper.PushMapper;
+import java.util.Map;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
@@ -11,12 +14,21 @@ import org.springframework.stereotype.Service;
 public class PushService implements AutoPayRequirement {
 
     private final PushMapper pushMapper;
+    private final PushSender pushSender;
 
-    public PushService(PushMapper pushMapper) {
+    public PushService(PushMapper pushMapper, PushSender pushSender) {
         this.pushMapper = pushMapper;
+        this.pushSender = pushSender;
+    }
+
+    public String publicKey() {
+        return pushSender.publicKey();
     }
 
     public void subscribe(Long memberId, String endpoint, String subscriptionJson) {
+        if (!pushSender.accepts(endpoint, subscriptionJson)) {
+            throw new ApiException(ErrorCode.COM_0001, Map.of("subscriptionJson", "브라우저가 만든 구독 정보가 아닙니다."));
+        }
         pushMapper.upsert(memberId, endpoint, subscriptionJson);
     }
 

@@ -368,6 +368,10 @@ def main():
     check("정책을 바꿔도 기존 예약금은 그대로",
           changed["depositPerPerson"] == 10000 and big_after["depositAmount"] == 60000, big_after)
 
+    print("== 푸시 ==")
+    st, key = customer.call("GET", "/api/v1/push/public-key")
+    check("푸시 공개 키 조회", st == 200 and "publicKey" in key, key)
+
     print("== 공휴일에 따른 지급일 ==")
     _, holidays = admin.call("GET", f"/api/v1/admin/holidays?year={today.year}")
     check("올해 공휴일이 등록돼 있음", len(holidays) > 0, holidays)

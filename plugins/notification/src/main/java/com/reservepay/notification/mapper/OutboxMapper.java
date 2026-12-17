@@ -1,6 +1,7 @@
 package com.reservepay.notification.mapper;
 
 import com.reservepay.notification.model.Notification;
+import java.time.Instant;
 import java.util.List;
 import org.apache.ibatis.annotations.Param;
 
@@ -12,4 +13,8 @@ public interface OutboxMapper {
     List<Notification> findPendingNotifications();
 
     int markNotificationSent(Long id);
+
+    int markNotificationFailed(Long id);
+
+    int retryNotification(@Param("id") Long id, @Param("nextAttemptAt") Instant nextAttemptAt);
 }

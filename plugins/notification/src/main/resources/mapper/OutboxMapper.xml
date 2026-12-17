@@ -3,7 +3,7 @@
 <mapper namespace="com.reservepay.notification.mapper.OutboxMapper">
 
     <sql id="notificationColumns">
-        id, member_id, channel, title, body, status, link, created_at
+        id, member_id, channel, title, body, status, link, attempts, created_at
     </sql>
 
     <insert id="insertNotification">
@@ -12,12 +12,21 @@
 
     <select id="findPendingNotifications" resultType="com.reservepay.notification.model.Notification">
         SELECT <include refid="notificationColumns"/> FROM notification_outbox
-        WHERE status = 'PENDING'
+        WHERE status = 'PENDING' AND next_attempt_at &lt;= now()
         ORDER BY id LIMIT 100
     </select>
 
     <update id="markNotificationSent">
         UPDATE notification_outbox SET status = 'SENT' WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <update id="markNotificationFailed">
+        UPDATE notification_outbox SET status = 'FAILED' WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <update id="retryNotification">
+        UPDATE notification_outbox SET attempts = attempts + 1, next_attempt_at = #{nextAttemptAt}
+        WHERE id = #{id} AND status = 'PENDING'
     </update>
 
 </mapper>
