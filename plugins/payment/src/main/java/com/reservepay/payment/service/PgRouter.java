@@ -2,6 +2,7 @@ package com.reservepay.payment.service;
 
 import com.reservepay.core.exception.ApiException;
 import com.reservepay.contracts.pg.PgClient;
+import com.reservepay.contracts.pg.PgClient.Capability;
 import com.reservepay.payment.model.PaymentErrors;
 import java.time.Clock;
 import java.time.Duration;
@@ -9,6 +10,8 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,10 +54,18 @@ public class PgRouter {
         }
     }
 
-    /** 새 결제·카드 등록에 쓸 채널: 우선순위 순으로 차단되지 않은 첫 채널 */
-    public PgClient forNewPayment() {
-        return priority.stream().filter(c -> !health.get(c).isOpen()).findFirst().map(clients::get)
-                .orElseThrow(() -> new ApiException(PaymentErrors.PAY_3009));
+    /** 새 결제·카드 등록에 쓸 채널. 필요한 기능을 지원하는 채널이 아예 없는 것과 잠시 막힌 것을 구분해 알린다 */
+    public PgClient forNewPayment(Set<Capability> required) {
+        if (priority.stream().noneMatch(c -> clients.get(c).capabilities().containsAll(required))) {
+            throw new ApiException(PaymentErrors.PAY_3011);
+        }
+        return findAvailable(required).orElseThrow(() -> new ApiException(PaymentErrors.PAY_3009));
+    }
+
+    /** 우선순위 순으로, 필요한 기능을 모두 지원하고 차단되지 않은 첫 채널 — 명세 6.3 */
+    public Optional<PgClient> findAvailable(Set<Capability> required) {
+        return priority.stream().filter(c -> !health.get(c).isOpen()).map(clients::get)
+                .filter(c -> c.capabilities().containsAll(required)).findFirst();
     }
 
     /** 결제 행에 기록된 채널의 구현체 */

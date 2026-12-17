@@ -16,6 +16,8 @@ public final class PaymentErrors {
             "환불 상태를 확인해 주세요.", Retry.CHECK);
     public static final ErrorCode PAY_3009 = new ErrorCode("PAY-3009", 503, "지금은 결제를 이용할 수 없습니다.",
             "잠시 후 다시 시도해 주세요.", Retry.YES);
+    public static final ErrorCode PAY_3011 = new ErrorCode("PAY-3011", 409, "지원하지 않는 결제 수단입니다.",
+            "다른 결제 수단을 선택해 주세요.", Retry.NO);
     public static final ErrorCode PAY_2999 = new ErrorCode("PAY-2999", 500, "알 수 없는 결제 오류입니다.",
             "고객센터에 문의해 주세요.", Retry.CHECK);
 

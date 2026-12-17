@@ -9,6 +9,7 @@ import com.reservepay.payment.mapper.PaymentMapper;
 import com.reservepay.payment.model.Payment;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 
 /** 자동결제 플러그인에 등록 카드 청구를 제공한다 */
@@ -32,7 +33,7 @@ public class CardChargesAdapter implements CardCharges {
 
     @Override
     public IssuedCard issueCard(Long memberId, String authKey) {
-        PgClient pg = pgRouter.forNewPayment();
+        PgClient pg = pgRouter.forNewPayment(Set.of(PgClient.Capability.BILLING));
         PgClient.IssuedBillingKey issued = pg.issueBillingKey(authKey, members.customerKey(memberId));
         return new IssuedCard(pg.channel(), issued.billingKey(), issued.cardLabel());
     }

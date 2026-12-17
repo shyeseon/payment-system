@@ -1,10 +1,13 @@
 package com.reservepay.payment.service;
 
 import com.reservepay.contracts.Deposits;
+import com.reservepay.contracts.pg.PgClient.Capability;
 import com.reservepay.payment.mapper.PaymentMapper;
 import com.reservepay.payment.mapper.RefundMapper;
 import com.reservepay.payment.model.Payment;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
 
@@ -27,8 +30,10 @@ public class DepositsAdapter implements Deposits {
 
     @Override
     public Deposit create(Long orderId, String method, long amount) {
+        // 늦은 취소는 일부만 환불하므로 부분취소가 되는 채널이어야 한다
+        Set<Capability> required = EnumSet.of(Capability.valueOf(method), Capability.PARTIAL_CANCEL);
+        String channel = pgRouter.forNewPayment(required).channel();
         String paymentKey = Payment.newKey();
-        String channel = pgRouter.forNewPayment().channel();
         Long id = paymentMapper.insert(paymentKey, orderId, method, amount, channel);
         return new Deposit(id, paymentKey, channel, amount);
     }

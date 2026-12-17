@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * PG 플러그인이 구현하는 정규화된 인터페이스 — 명세 3.3, 6.3.
@@ -13,6 +14,9 @@ import java.util.Optional;
 public interface PgClient {
 
     String channel();
+
+    /** 이 채널이 지원하는 기능. 새 결제의 채널을 고를 때 쓴다 — 명세 6.3 */
+    Set<Capability> capabilities();
 
     /** 화면이 결제창을 열 때 쓰는 공개 키. 필요 없는 PG는 빈 문자열 */
     default String clientKey() {
@@ -41,6 +45,8 @@ public interface PgClient {
     default Optional<List<PgTransaction>> transactions(LocalDate date) {
         return Optional.empty();
     }
+
+    enum Capability { CARD, EASY_PAY, INSTALLMENT, PARTIAL_CANCEL, BILLING }
 
     /** AUTHENTICATED: 고객 인증만 끝났고 아직 승인 전(돈이 움직이지 않음) */
     enum PgStatus { AUTHENTICATED, APPROVED, PARTIAL_CANCELED, CANCELED, FAILED, NOT_FOUND, UNKNOWN }

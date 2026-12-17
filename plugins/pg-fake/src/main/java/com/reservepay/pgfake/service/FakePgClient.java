@@ -8,6 +8,8 @@ import com.reservepay.core.exception.ApiException;
 import com.reservepay.pgfake.mapper.FakePgMapper;
 import com.reservepay.pgfake.model.FakeBillingKey;
 import com.reservepay.pgfake.model.FakePgPayment;
+import java.util.EnumSet;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.ApplicationEventPublisher;
@@ -32,6 +34,11 @@ public class FakePgClient implements PgClient {
     @Override
     public String channel() {
         return CHANNEL;
+    }
+
+    @Override
+    public Set<Capability> capabilities() {
+        return EnumSet.allOf(Capability.class);
     }
 
     @Override
