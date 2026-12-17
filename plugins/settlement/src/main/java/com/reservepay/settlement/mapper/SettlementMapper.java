@@ -40,6 +40,11 @@ public interface SettlementMapper {
                       @Param("amount") long amount, @Param("status") String status,
                       @Param("failReason") String failReason);
 
+    /** 없으면 null */
+    Payout findPayout(Long id);
+
+    List<Ledger> findLedgersByPayout(Long payoutId);
+
     List<Payout> findPayoutsOn(LocalDate date);
 
     List<Payout> findPayoutsByRestaurant(Long restaurantId);

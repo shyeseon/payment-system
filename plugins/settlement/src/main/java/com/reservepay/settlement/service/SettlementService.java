@@ -124,7 +124,7 @@ public class SettlementService implements SettlementLedger {
                         "fee", l.feeAmount(), "net", l.netAmount(), "eventDate", l.eventDate().toString(),
                         "dueDate", l.dueDate().toString(), "status", l.status())).toList(),
                 "payouts", settlementMapper.findPayoutsByRestaurant(restaurant.id()).stream().map(p -> Map.of(
-                        "payoutDate", p.payoutDate().toString(), "amount", p.amount(), "status", p.status(),
+                        "payoutId", p.id(), "payoutDate", p.payoutDate().toString(), "amount", p.amount(), "status", p.status(),
                         "failReason", p.failReason() == null ? "" : p.failReason())).toList());
     }
 

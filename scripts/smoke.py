@@ -6,7 +6,7 @@
       동시 예약(초과 예약 방지), 대사, 지급, 잔액 대사
 검증(2단계): 결제 비밀번호·일회용 인증 토큰, 카드(빌링키) 등록, 매장 자동결제 승인/거절/실패/환불,
       포인트 적립·혼합 결제·복구, 5회 실패 잠금과 해제
-검증(설정): 식당 등록과 정책 변경, 좌석 설정, 할부 제한, 공휴일에 따른 지급일
+검증(설정·정산서): 식당 등록과 정책 변경, 좌석 설정, 할부 제한, 공휴일에 따른 지급일, 정산서
 """
 import concurrent.futures
 import datetime
@@ -56,6 +56,10 @@ class Client:
             if not expect_error and e.code >= 500:
                 print(f"  !! {method} {path} -> {e.code} {parsed}")
             return e.code, parsed
+
+    def download(self, path):
+        with self.opener.open(BASE + path) as res:
+            return res.headers, res.read().decode()
 
     def login(self, email):
         status, body = self.call("POST", "/api/v1/auth/login", {"email": email, "password": PW})
@@ -392,6 +396,22 @@ def main():
     due = today + datetime.timedelta(days=14)  # 긴 연휴가 끼어도 2영업일이 지나는 날짜
     _, payout2 = admin.call("POST", f"/api/v1/admin/batch/payout?date={due}")
     check("기한 도래분 지급 실행", payout2["done"] + payout2["failed"] >= 1, payout2)
+    for _ in range(10):  # 가짜 이체는 5% 확률로 실패하므로 성공할 때까지 다시 실행
+        _, stl4 = owner1.call("GET", f"/api/v1/owner/settlements?from={today}&to={today}")
+        paid = next((p for p in stl4["payouts"] if p["status"] == "DONE"), None)
+        if paid:
+            break
+        admin.call("POST", f"/api/v1/admin/batch/payout?date={due}")
+    path = f"payouts/{paid['payoutId']}/statement"
+    _, statement = owner1.call("GET", f"/api/v1/owner/{path}")
+    check("정산서: 내역 합계 = 지급액", statement["payoutAmount"] == paid["amount"]
+          == sum(l["net"] for l in statement["lines"]) == statement["grossTotal"] - statement["feeTotal"], statement)
+    headers, csv = owner1.download(f"/api/v1/owner/{path}.csv")
+    check("정산서 CSV 내려받기", "attachment" in headers["Content-Disposition"]
+          and csv.startswith("\ufeff정산서 번호") and f",{paid['amount']}" in csv.splitlines()[-1], csv)
+    st, _ = owner2.call("GET", f"/api/v1/owner/{path}", expect_error=True)
+    st2, _ = admin.call("GET", f"/api/v1/admin/{path}")
+    check("남의 정산서는 404, 운영자는 조회 가능", st == 404 and st2 == 200, (st, st2))
     _, balance2 = admin.call("POST", f"/api/v1/admin/batch/balance?date={today}")
     check("불일치 주입 후 잔액 차이를 잡아냄", balance2["matched"] is False, balance2)
     st, _ = admin.call("GET", "/api/v1/admin/settlements/held")
@@ -399,6 +419,21 @@ def main():
     check("보류 목록 조회, 없는 보류 해제는 404", st == 200 and st2 == 404, (st, st2))
     _, monthly = admin.call("GET", f"/api/v1/admin/settlements/monthly?month={today.strftime('%Y-%m')}")
     check("월 집계 조회", any(m["entryType"] == "NOSHOW_PENALTY" for m in monthly), monthly)
+    month = today.strftime('%Y-%m')
+    _, mine = owner1.call("GET", f"/api/v1/owner/settlements/monthly?month={month}")
+    total = sum(m["netSum"] for m in monthly if m["restaurantId"] == mine["restaurantId"])
+    check("월별 정산서: 월 집계와 같고 지급 상태별 합 = 지급액", mine["paidAmount"] > 0 and mine["netTotal"] == total
+          == mine["paidAmount"] + mine["pendingAmount"] + mine["heldAmount"] == sum(l["net"] for l in mine["lines"]), mine)
+    headers, csv = owner1.download(f"/api/v1/owner/settlements/monthly.csv?month={month}")
+    check("월별 정산서 CSV 내려받기", f"settlement-{mine['restaurantId']}-{month}.csv" in headers["Content-Disposition"]
+          and csv.startswith(f"\ufeff정산 월,{month}"), csv)
+    _, same = admin.call("GET", f"/api/v1/admin/restaurants/{mine['restaurantId']}/settlements/monthly?month={month}")
+    st, _ = owner1.call("GET", f"/api/v1/admin/restaurants/1/settlements/monthly?month={month}", expect_error=True)
+    st2, _ = admin.call("GET", f"/api/v1/admin/restaurants/999999/settlements/monthly?month={month}", expect_error=True)
+    check("운영자는 모든 식당, 사장님은 운영자 주소 차단", same == mine and st == 403 and st2 == 404, (st, st2))
+    st, _ = owner1.call("GET", "/api/v1/owner/settlements/monthly?month=2026-13", expect_error=True)
+    st2, _ = admin.call("GET", "/api/v1/admin/settlements/monthly?month=abc", expect_error=True)
+    check("잘못된 월은 400", st == 400 and st2 == 400, (st, st2))
     _, reviews = admin.call("GET", "/api/v1/admin/manual-reviews?status=OPEN")
     check("불일치가 수동 확인 큐에 적재", len(reviews) >= 3, len(reviews))
 

@@ -93,8 +93,8 @@ public class AdminSettlementController {
     }
 
     @GetMapping("/settlements/monthly")
-    public List<MonthlySettlementResponse> monthly(@RequestParam String month) {
-        return settlementService.monthly(YearMonth.parse(month)).stream().map(MonthlySettlementResponse::from).toList();
+    public List<MonthlySettlementResponse> monthly(@RequestParam YearMonth month) {
+        return settlementService.monthly(month).stream().map(MonthlySettlementResponse::from).toList();
     }
 
     @PostMapping("/demo/inject-discrepancies")
