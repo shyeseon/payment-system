@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """전체 흐름 스모크 테스트.
 
-사용: PG_CHANNELS=FAKE_A docker compose up -d 후  python3 scripts/smoke.py  (가짜 PG 전용)
+사용: PG_CHANNELS=FAKE_A CONFIRM_BEFORE_SLOT=true docker compose up -d 후  python3 scripts/smoke.py  (가짜 PG 전용)
 검증(1단계): 예약→결제→확정, 멱등성, 방문 확정 전액 환불, 노쇼 위약금, 늦은 취소 부분 환불,
       동시 예약(초과 예약 방지), 대사, 지급, 잔액 대사
 검증(2단계): 결제 비밀번호·일회용 인증 토큰, 카드(빌링키) 등록, 매장 자동결제 승인/거절/실패/환불,
@@ -118,6 +118,8 @@ def main():
 
     print("== 방문 확정 → 전액 환불 ==")
     status, visit = owner1.call("POST", f"/api/v1/owner/orders/{order['orderId']}/visit")
+    if visit.get("code") == "RSV-2007":
+        sys.exit("내일 예약으로 확정을 시험하므로 CONFIRM_BEFORE_SLOT=true로 실행해야 합니다")
     check("방문 확정", status == 200 and visit["status"] == "VISITED", visit)
     check("전액 환불 완료", visit.get("refundStatus") == "DONE", visit)
     _, detail = customer.call("GET", f"/api/v1/orders/{order['orderId']}")
@@ -236,6 +238,13 @@ def main():
     ap_entry = next((l for l in stl2["ledgers"] if l["orderId"] == ao1 and l["entryType"] == "AUTO_PAYMENT"), None)
     check("자동결제 원장: 금액 − 수수료 3%", ap_entry and ap_entry["net"] == 30000 - 900, ap_entry)
 
+    owner1.call("POST", f"/api/v1/owner/orders/{ao1}/noshow")
+    _, rv = admin.call("POST", f"/api/v1/admin/orders/{ao1}/revert-confirm")
+    _, stl3 = owner1.call("GET", f"/api/v1/owner/settlements?from={today}&to={today}")
+    check("노쇼 정정: 위약금만 회수하고 식사비 원장은 유지",
+          rv.get("reverted") is True
+          and [l["entryType"] for l in stl3["ledgers"] if l["orderId"] == ao1] == ["AUTO_PAYMENT"], stl3)
+
     _, v1 = owner1.call("POST", f"/api/v1/owner/orders/{ao1}/visit")
     _, ao1_detail = customer.call("GET", f"/api/v1/orders/{ao1}")
     check("자동결제 후 방문 확정: 식사비가 아니라 예약금만 환불",
@@ -302,6 +311,8 @@ def main():
     print("== 대사 / 지급 / 잔액 ==")
     _, recon = admin.call("POST", f"/api/v1/admin/batch/recon?date={today}")
     check("대사 실행: 불일치 0", recon["mismatches"] == 0, recon)
+    _, balance = admin.call("POST", f"/api/v1/admin/batch/balance?date={today}")
+    check("잔액 대사: 내부 기록과 PG 내역 일치", balance["matched"] is True, balance)
     _, inject = admin.call("POST", f"/api/v1/admin/demo/inject-discrepancies?date={today}")
     _, recon2 = admin.call("POST", f"/api/v1/admin/batch/recon?date={today}")
     check("불일치 주입 후 대사가 잡아냄", recon2["mismatches"] >= 3, recon2)
@@ -310,12 +321,21 @@ def main():
     due = today + datetime.timedelta(days=5)
     _, payout2 = admin.call("POST", f"/api/v1/admin/batch/payout?date={due}")
     check("기한 도래분 지급 실행", payout2["done"] + payout2["failed"] >= 1, payout2)
-    _, balance = admin.call("POST", f"/api/v1/admin/batch/balance?date={today}")
-    check("잔액 대사 식 일치", balance["matched"] is True, balance)
+    _, balance2 = admin.call("POST", f"/api/v1/admin/batch/balance?date={today}")
+    check("불일치 주입 후 잔액 차이를 잡아냄", balance2["matched"] is False, balance2)
+    st, _ = admin.call("GET", "/api/v1/admin/settlements/held")
+    st2, _ = admin.call("POST", "/api/v1/admin/settlements/999999/release", {"note": "확인"}, expect_error=True)
+    check("보류 목록 조회, 없는 보류 해제는 404", st == 200 and st2 == 404, (st, st2))
     _, monthly = admin.call("GET", f"/api/v1/admin/settlements/monthly?month={today.strftime('%Y-%m')}")
     check("월 집계 조회", any(m["entryType"] == "NOSHOW_PENALTY" for m in monthly), monthly)
     _, reviews = admin.call("GET", "/api/v1/admin/manual-reviews?status=OPEN")
     check("불일치가 수동 확인 큐에 적재", len(reviews) >= 3, len(reviews))
+
+    print("== 잘못된 요청 ==")
+    st, bad = customer.call("POST", "/api/v1/orders", {"slotId": slot["slotId"]}, expect_error=True)
+    check("인원 없는 주문 → 400", st == 400 and bad.get("code") == "COM-0001", bad)
+    st, bad = Client().call("POST", "/api/v1/auth/refresh", expect_error=True)
+    check("갱신 토큰 없이 갱신 → 401", st == 401 and bad.get("code") == "COM-0002", bad)
 
     print(f"\n결과: {passed} 통과, {failed} 실패")
     sys.exit(1 if failed else 0)
