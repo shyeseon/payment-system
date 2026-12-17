@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.member.mapper.PasskeyMapper">
+
+    <select id="insert" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO passkey(member_id, credential_id, public_key, algorithm, sign_count, label)
+        VALUES (#{memberId}, #{credentialId}, #{publicKey}, #{algorithm}, #{signCount}, #{label}) RETURNING id
+    </select>
+
+    <select id="findByMember" resultType="com.reservepay.member.model.Passkey">
+        SELECT id, member_id, credential_id, public_key, algorithm, sign_count, label, created_at, last_used_at
+        FROM passkey WHERE member_id = #{memberId} ORDER BY id
+    </select>
+
+    <delete id="delete">
+        DELETE FROM passkey WHERE id = #{id} AND member_id = #{memberId}
+    </delete>
+
+    <update id="recordUse">
+        UPDATE passkey SET sign_count = #{signCount}, last_used_at = now()
+        WHERE id = #{id} AND (sign_count &lt; #{signCount} OR (sign_count = 0 AND #{signCount} = 0))
+    </update>
+
+    <insert id="insertChallenge">
+        INSERT INTO passkey_challenge(member_id, purpose, target_type, target_id, amount, challenge_hash, expires_at)
+        VALUES (#{memberId}, #{purpose}, #{targetType}, #{targetId}, #{amount}, #{challengeHash}, #{expiresAt})
+    </insert>
+
+    <select id="consumeChallenge" resultType="com.reservepay.member.model.PasskeyChallenge"
+            affectData="true" flushCache="true">
+        UPDATE passkey_challenge SET used = true
+        WHERE challenge_hash = #{challengeHash} AND member_id = #{memberId} AND purpose = #{purpose}
+          AND used = false AND expires_at > now()
+        RETURNING id, target_type, target_id, amount
+    </select>
+
+    <delete id="deleteExpiredChallenges">
+        DELETE FROM passkey_challenge WHERE expires_at &lt; now() - interval '1 day'
+    </delete>
+</mapper>

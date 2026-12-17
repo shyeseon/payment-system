@@ -16,8 +16,12 @@ public final class MemberErrors {
             "고객센터(운영자)에 잠금 해제를 요청해 주세요.", Retry.NO);
     public static final ErrorCode MEM_1005 = new ErrorCode("MEM-1005", 409, "결제 비밀번호가 등록되어 있지 않습니다.",
             "결제 비밀번호를 먼저 등록해 주세요.", Retry.NO);
+    public static final ErrorCode MEM_1006 = new ErrorCode("MEM-1006", 401, "패스키를 확인하지 못했습니다.",
+            "다시 시도하거나 결제 비밀번호를 사용해 주세요.", Retry.NO);
+    public static final ErrorCode MEM_1007 = new ErrorCode("MEM-1007", 409, "등록된 패스키가 없습니다.",
+            "결제 비밀번호로 인증하거나 패스키를 등록해 주세요.", Retry.NO);
     public static final ErrorCode PAY_3006 = new ErrorCode("PAY-3006", 401, "결제 인증이 필요하거나 만료되었습니다.",
-            "결제 비밀번호로 다시 인증해 주세요.", Retry.NO);
+            "결제 비밀번호나 패스키로 다시 인증해 주세요.", Retry.NO);
 
     private MemberErrors() {}
 }

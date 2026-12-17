@@ -17,9 +17,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * 결제 인증 — 명세 13.5.
- * 대체 수단인 결제 비밀번호(6자리, 5회 실패 잠금)로 "방금 확인됨" 일회용 토큰을 발급한다.
+ * 결제 비밀번호(6자리, 5회 실패 잠금)나 패스키(PasskeyService)로 "방금 확인됨" 일회용 토큰을 발급한다.
  * 토큰은 대상(주문/자동결제 요청)과 금액에 묶이고 5분 유효, 한 번 쓰면 소멸.
- * shortcut: 웹 패스키(WebAuthn) 검증 미구현 — 프런트 구현체를 붙일 때 method=PASSKEY로 확장
  */
 @Service
 public class PayAuthService implements Members {
@@ -54,6 +53,12 @@ public class PayAuthService implements Members {
 
     /** 결제 비밀번호 확인 후 일회용 인증 토큰 발급 */
     public String issueConfirmation(Long memberId, String password, String targetType, Long targetId, long amount) {
+        checkPassword(memberId, password);
+        return issueToken(memberId, targetType, targetId, amount, "PASSWORD");
+    }
+
+    /** 결제 비밀번호 확인. 틀리면 실패 횟수를 세고 맞으면 초기화한다 */
+    void checkPassword(Long memberId, String password) {
         PayPassword row = payAuthMapper.findPassword(memberId);
         if (row == null) {
             throw new ApiException(MemberErrors.MEM_1005);
@@ -63,12 +68,20 @@ public class PayAuthService implements Members {
         }
         verifyOrCount(memberId, row, password);
         payAuthMapper.resetFail(memberId);
+    }
+
+    /** 인증을 마친 뒤 일회용 확인 토큰 발급. method: PASSWORD | PASSKEY */
+    String issueToken(Long memberId, String targetType, Long targetId, long amount, String method) {
+        String token = randomToken();
+        payAuthMapper.insertConfirmation(memberId, targetType, targetId, amount,
+                AuthService.hash(token), method, Instant.now().plus(CONFIRMATION_TTL));
+        return token;
+    }
+
+    String randomToken() {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
-        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        payAuthMapper.insertConfirmation(memberId, targetType, targetId, amount,
-                AuthService.hash(token), "PASSWORD", Instant.now().plus(CONFIRMATION_TTL));
-        return token;
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     /** 토큰 소비. 대상·금액 불일치, 재사용, 만료는 전부 같은 오류 */

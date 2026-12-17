@@ -6,7 +6,7 @@
       동시 예약(초과 예약 방지), 대사, 지급, 잔액 대사
 검증(2단계): 결제 비밀번호·일회용 인증 토큰, 카드(빌링키) 등록, 매장 자동결제 승인/거절/실패/환불,
       포인트 적립·혼합 결제·복구, 5회 실패 잠금과 해제
-검증(설정·정산서): 식당 등록과 정책 변경, 좌석 설정, 할부 제한, 공휴일에 따른 지급일, 정산서
+검증(설정·정산서): 식당 등록과 정책 변경, 좌석 설정, 할부 제한, 공휴일에 따른 지급일, 정산서, 패스키 거절
 """
 import concurrent.futures
 import datetime
@@ -368,7 +368,18 @@ def main():
     check("정책을 바꿔도 기존 예약금은 그대로",
           changed["depositPerPerson"] == 10000 and big_after["depositAmount"] == 60000, big_after)
 
-    print("== 푸시 ==")
+    print("== 패스키 / 푸시 ==")
+    st, bad = customer.call("POST", "/api/v1/members/passkeys/options", {"password": "000000"}, expect_error=True)
+    check("패스키 등록에는 결제 비밀번호 필요", st == 401 and bad.get("code") == "MEM-1003", bad)
+    st, opts = customer.call("POST", "/api/v1/members/passkeys/options", {"password": "123456"})
+    check("패스키 등록 값 발급", st == 200 and opts["authenticatorSelection"]["userVerification"] == "required", opts)
+    st, bad = customer.call("POST", "/api/v1/members/passkeys",
+                            {"credentialId": "AQID", "clientDataJson": "e30", "authenticatorData": "AAAA",
+                             "publicKey": "AAAA", "algorithm": -7, "label": "위조"}, expect_error=True)
+    check("위조한 패스키 등록 거절", st == 401 and bad.get("code") == "MEM-1006", bad)
+    st, bad = customer.call("POST", "/api/v1/payment-auth/passkey/options",
+                            {"targetType": "ORDER", "targetId": 1, "amount": 1}, expect_error=True)
+    check("등록한 패스키가 없으면 안내", st == 409 and bad.get("code") == "MEM-1007", bad)
     st, key = customer.call("GET", "/api/v1/push/public-key")
     check("푸시 공개 키 조회", st == 200 and "publicKey" in key, key)
 

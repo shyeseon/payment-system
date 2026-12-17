@@ -11,7 +11,7 @@ import org.springframework.context.annotation.ComponentScan;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-/** 회원: 가입, 로그인, 결제 비밀번호 */
+/** 회원: 가입, 로그인, 결제 비밀번호, 패스키 */
 @AutoConfiguration
 @ComponentScan
 @MapperScan("com.reservepay.member.mapper")
