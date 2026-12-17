@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reservepay.settlement.mapper.HolidayMapper">
+
+    <select id="findBetween" resultType="com.reservepay.settlement.model.Holiday">
+        SELECT holiday_date, name FROM holiday
+        WHERE holiday_date >= #{from} AND holiday_date &lt;= #{to}
+        ORDER BY holiday_date
+    </select>
+
+    <insert id="upsert">
+        INSERT INTO holiday(holiday_date, name) VALUES (#{date}, #{name})
+        ON CONFLICT (holiday_date) DO UPDATE SET name = #{name}
+    </insert>
+
+    <delete id="delete">
+        DELETE FROM holiday WHERE holiday_date = #{date}
+    </delete>
+
+    <select id="findEventDatesAffectedBy" resultType="java.time.LocalDate">
+        SELECT DISTINCT event_date FROM settlement_ledger
+        WHERE status IN ('PENDING','HOLD') AND event_date &lt; #{date} AND due_date >= #{date}
+    </select>
+
+    <update id="updateDueDate">
+        UPDATE settlement_ledger SET due_date = #{dueDate}
+        WHERE event_date = #{eventDate} AND status IN ('PENDING','HOLD') AND due_date != #{dueDate}
+    </update>
+</mapper>

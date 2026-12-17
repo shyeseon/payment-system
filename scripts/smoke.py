@@ -6,7 +6,7 @@
       동시 예약(초과 예약 방지), 대사, 지급, 잔액 대사
 검증(2단계): 결제 비밀번호·일회용 인증 토큰, 카드(빌링키) 등록, 매장 자동결제 승인/거절/실패/환불,
       포인트 적립·혼합 결제·복구, 5회 실패 잠금과 해제
-검증(설정): 식당 등록과 정책 변경, 좌석 설정, 할부 제한
+검증(설정): 식당 등록과 정책 변경, 좌석 설정, 할부 제한, 공휴일에 따른 지급일
 """
 import concurrent.futures
 import datetime
@@ -364,6 +364,21 @@ def main():
     check("정책을 바꿔도 기존 예약금은 그대로",
           changed["depositPerPerson"] == 10000 and big_after["depositAmount"] == 60000, big_after)
 
+    print("== 공휴일에 따른 지급일 ==")
+    _, holidays = admin.call("GET", f"/api/v1/admin/holidays?year={today.year}")
+    check("올해 공휴일이 등록돼 있음", len(holidays) > 0, holidays)
+
+    def due_date():
+        _, s = owner1.call("GET", f"/api/v1/owner/settlements?from={today}&to={today}")
+        return next(l for l in s["ledgers"] if l["orderId"] == o2["orderId"])["dueDate"]
+
+    before = due_date()
+    _, added = admin.call("PUT", f"/api/v1/admin/holidays/{before}", {"name": "임시공휴일"})
+    moved = due_date()
+    admin.call("DELETE", f"/api/v1/admin/holidays/{before}")
+    check("임시공휴일을 등록하면 지급일이 밀리고 지우면 돌아옴",
+          added["rescheduled"] >= 1 and moved > before and due_date() == before, (before, moved))
+
     print("== 대사 / 지급 / 잔액 ==")
     _, recon = admin.call("POST", f"/api/v1/admin/batch/recon?date={today}")
     check("대사 실행: 불일치 0", recon["mismatches"] == 0, recon)
@@ -374,7 +389,7 @@ def main():
     check("불일치 주입 후 대사가 잡아냄", recon2["mismatches"] >= 3, recon2)
     _, payout = admin.call("POST", f"/api/v1/admin/batch/payout?date={today}")
     check("지급 실행(당일 지급분 없음)", payout["done"] == 0 and payout["failed"] == 0, payout)
-    due = today + datetime.timedelta(days=5)
+    due = today + datetime.timedelta(days=14)  # 긴 연휴가 끼어도 2영업일이 지나는 날짜
     _, payout2 = admin.call("POST", f"/api/v1/admin/batch/payout?date={due}")
     check("기한 도래분 지급 실행", payout2["done"] + payout2["failed"] >= 1, payout2)
     _, balance2 = admin.call("POST", f"/api/v1/admin/batch/balance?date={today}")

@@ -32,20 +32,21 @@ public class SettlementService implements SettlementLedger {
 
     private static final Logger log = LoggerFactory.getLogger(SettlementService.class);
     private static final String AUTO_PAYMENT = "AUTO_PAYMENT";
-    private static final int PAYOUT_DELAY_BUSINESS_DAYS = 2; // 2영업일 뒤 지급 (16.2 #4)
 
     private final SettlementMapper settlementMapper;
     private final OperationLog operationLog;
     private final Reservations reservations;
+    private final HolidayService holidayService;
     private final double payoutFailRate;
     private final SecureRandom random = new SecureRandom();
 
     public SettlementService(SettlementMapper settlementMapper, OperationLog operationLog,
-                             Reservations reservations,
+                             Reservations reservations, HolidayService holidayService,
                              @Value("${reservepay.payout.fail-rate:0.05}") double payoutFailRate) {
         this.settlementMapper = settlementMapper;
         this.operationLog = operationLog;
         this.reservations = reservations;
+        this.holidayService = holidayService;
         this.payoutFailRate = payoutFailRate;
     }
 
@@ -60,7 +61,7 @@ public class SettlementService implements SettlementLedger {
         LocalDate eventDate = Kst.today();
         try {
             settlementMapper.insertLedger(order.restaurantId(), order.id(), paymentId, entryType,
-                    gross, fee, gross - fee, eventDate, BusinessDays.add(eventDate, PAYOUT_DELAY_BUSINESS_DAYS));
+                    gross, fee, gross - fee, eventDate, holidayService.payoutDueDate(eventDate));
         } catch (DuplicateKeyException ignored) {
             // 같은 주문에 같은 종류 원장은 한 번만 (멱등)
         }
@@ -76,7 +77,7 @@ public class SettlementService implements SettlementLedger {
         LocalDate eventDate = Kst.today();
         try {
             settlementMapper.insertLedger(order.restaurantId(), order.id(), paymentId, AUTO_PAYMENT,
-                    gross, fee, gross - fee, eventDate, BusinessDays.add(eventDate, PAYOUT_DELAY_BUSINESS_DAYS));
+                    gross, fee, gross - fee, eventDate, holidayService.payoutDueDate(eventDate));
         } catch (DuplicateKeyException e) {
             // 같은 주문에 자동결제 원장이 이미 지급·보류 상태로 남은 경우: 자동 보정 없이 수동 (16.3 원칙)
             operationLog.review("SETTLE_ADJUST", "ORDER", order.id(),
