@@ -50,3 +50,7 @@ out/
 
 ### secrets ###
 .env
+
+### local verification scripts ###
+/scripts/*
+!/scripts/VapidKeys.java
