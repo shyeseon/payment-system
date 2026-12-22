@@ -1,5 +1,8 @@
 package com.reservepay.payment.service;
 
+import com.reservepay.contracts.OperationLog;
+import com.reservepay.core.common.CircuitBreaker;
+import com.reservepay.core.common.CircuitBreaker.State;
 import com.reservepay.core.exception.ApiException;
 import com.reservepay.contracts.pg.PgClient;
 import com.reservepay.contracts.pg.PgClient.Capability;
@@ -28,29 +31,47 @@ import org.springframework.stereotype.Component;
 public class PgRouter {
 
     private static final Logger log = LoggerFactory.getLogger(PgRouter.class);
-    private static final int FAILURE_THRESHOLD = 5;                       // 연속 5회 실패 시 차단 (9.2)
-    private static final Duration OPEN_DURATION = Duration.ofSeconds(30); // 30초 뒤 다시 시도 (9.2)
+    private static final int FAILURE_THRESHOLD = 5;   // 연속 5회 실패 시 차단 (9.2)
+    private static final int TRIAL_CALLS = 3;         // 다시 열기 전 시험 호출 3건 (9.2)
 
     private final Map<String, PgClient> clients = new HashMap<>();
-    private final Map<String, Health> health = new HashMap<>();
+    private final Map<String, CircuitBreaker> breakers = new HashMap<>();
     private final List<String> priority;
-    private final Clock clock;
 
     @Autowired
-    public PgRouter(List<PgClient> clients, @Value("${reservepay.pg.channels}") List<String> priority) {
-        this(clients, priority, Clock.systemUTC());
+    public PgRouter(List<PgClient> clients, @Value("${reservepay.pg.channels}") List<String> priority,
+                    @Value("${reservepay.pg.circuit-open-seconds:30}") long openSeconds, OperationLog operationLog) {
+        this(clients, priority, Clock.systemUTC(), Duration.ofSeconds(openSeconds), operationLog);
     }
 
     PgRouter(List<PgClient> clients, List<String> priority, Clock clock) {
+        this(clients, priority, clock, Duration.ofSeconds(30), null);
+    }
+
+    private PgRouter(List<PgClient> clients, List<String> priority, Clock clock, Duration openDuration,
+                     OperationLog operationLog) {
         this.priority = priority.stream().map(String::trim).toList();
-        this.clock = clock;
         clients.forEach(c -> {
             this.clients.put(c.channel(), c);
-            this.health.put(c.channel(), new Health());
+            this.breakers.put(c.channel(), new CircuitBreaker(c.channel(), FAILURE_THRESHOLD, openDuration,
+                    TRIAL_CALLS, clock, (channel, from, to) -> onStateChange(operationLog, channel, from, to)));
         });
         if (this.priority.isEmpty() || !this.clients.keySet().containsAll(this.priority)) {
             throw new IllegalStateException("reservepay.pg.channels=" + priority
                     + " 중 구현체가 없는 채널이 있음. 사용 가능: " + this.clients.keySet());
+        }
+    }
+
+    /** 상태 변화는 기록한다 (9.2). 막히면 경보를 올리고 다시 열리면 닫는다 */
+    private static void onStateChange(OperationLog operationLog, String channel, State from, State to) {
+        log.warn("pg circuit channel={} {} -> {}", channel, from, to);
+        if (operationLog == null) {
+            return;
+        }
+        if (to == State.OPEN && from == State.CLOSED) {
+            operationLog.alert("pg.circuit." + channel, "PG 채널 " + channel + " 연속 실패로 새 결제 차단");
+        } else if (to == State.CLOSED) {
+            operationLog.resolveAlert("pg.circuit." + channel);
         }
     }
 
@@ -62,10 +83,23 @@ public class PgRouter {
         return findAvailable(required).orElseThrow(() -> new ApiException(PaymentErrors.PAY_3009));
     }
 
-    /** 우선순위 순으로, 필요한 기능을 모두 지원하고 차단되지 않은 첫 채널 — 명세 6.3 */
+    /**
+     * 우선순위 순으로, 필요한 기능을 모두 지원하고 차단되지 않은 첫 채널 — 명세 6.3.
+     * 시험 중인 채널은 고를 때마다 시험 호출을 하나 쓴다. 다 쓰면 결과가 나올 때까지 다음 채널로 넘어간다
+     */
     public Optional<PgClient> findAvailable(Set<Capability> required) {
-        return priority.stream().filter(c -> !health.get(c).isOpen()).map(clients::get)
-                .filter(c -> c.capabilities().containsAll(required)).findFirst();
+        return priority.stream().map(clients::get)
+                .filter(c -> c.capabilities().containsAll(required))
+                .filter(c -> breakers.get(c.channel()).tryAcquire()).findFirst();
+    }
+
+    /** 지금 새 결제를 받을 수 있는 채널. 시험 호출을 쓰지 않고 보기만 한다 */
+    public List<PgClient> open() {
+        return priority.stream().filter(c -> breakers.get(c).allows()).map(clients::get).toList();
+    }
+
+    public List<PgClient> configured() {
+        return priority.stream().map(clients::get).toList();
     }
 
     /** 결제 행에 기록된 채널의 구현체 */
@@ -90,33 +124,10 @@ public class PgRouter {
             log.warn("pg call failed channel={}", channel, e);
             result = PgClient.PgResult.unknown(e.getClass().getSimpleName());
         }
-        Health h = health.get(channel);
-        if (h != null) {
-            h.record(channel, result.status() != PgClient.PgStatus.UNKNOWN);
+        CircuitBreaker breaker = breakers.get(channel);
+        if (breaker != null) {
+            breaker.record(result.status() != PgClient.PgStatus.UNKNOWN);
         }
         return result;
-    }
-
-    /**
-     * shortcut: 30초 뒤에는 시험 호출 수를 3건으로 제한하지 않고 열어 두되, 한 번이라도 실패하면 즉시 다시 차단한다.
-     * 상태는 인스턴스 메모리에만 있음. 다중 인스턴스 장애 시연이 필요해지면 Resilience4j로 교체
-     */
-    private class Health {
-        private int consecutiveFailures;
-        private long openUntil;
-
-        synchronized boolean isOpen() {
-            return clock.millis() < openUntil;
-        }
-
-        synchronized void record(String channel, boolean success) {
-            if (success) {
-                consecutiveFailures = 0;
-                openUntil = 0;
-            } else if (++consecutiveFailures >= FAILURE_THRESHOLD) {
-                openUntil = clock.millis() + OPEN_DURATION.toMillis();
-                log.error("pg channel blocked channel={} consecutiveFailures={}", channel, consecutiveFailures);
-            }
-        }
     }
 }

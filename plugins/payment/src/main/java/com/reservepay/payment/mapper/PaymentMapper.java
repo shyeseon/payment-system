@@ -56,6 +56,9 @@ public interface PaymentMapper {
 
     List<Payment> findRequeryDue(String kind);
 
+    /** `확인 중`인 결제 수. delayedOnly면 첫 확인에서 결과를 얻지 못해 다시 조회하고 있는 건만 */
+    long countConfirming(@Param("delayedOnly") boolean delayedOnly);
+
     // ---- 정산/잔액용 집계 ----
 
     List<PaymentRecords.Entry> findApprovedOn(LocalDate date);

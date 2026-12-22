@@ -46,6 +46,23 @@ class PgRouterTest {
     }
 
     @Test
+    void 차단이_풀린_뒤에는_시험_호출_3건만_보내고_모두_성공해야_완전히_연다() {
+        fail("MAIN", 5);
+        clock.now = clock.now.plusSeconds(30);
+        for (int i = 0; i < 3; i++) {
+            assertEquals("MAIN", router.forNewPayment(CARD).channel());
+        }
+        assertEquals("SUB", router.forNewPayment(CARD).channel()); // 시험 결과가 나올 때까지 나머지는 보조 채널로
+        assertEquals(List.of("SUB"), router.open().stream().map(PgClient::channel).toList());
+        for (int i = 0; i < 3; i++) {
+            router.call("MAIN", pg -> PgResult.of(PgStatus.APPROVED, null));
+        }
+        for (int i = 0; i < 5; i++) {
+            assertEquals("MAIN", router.forNewPayment(CARD).channel());
+        }
+    }
+
+    @Test
     void 업무_거절은_장애로_세지_않고_실패_횟수를_초기화한다() {
         fail("MAIN", 4);
         router.call("MAIN", pg -> PgResult.failed("REJECT_CARD_COMPANY"));

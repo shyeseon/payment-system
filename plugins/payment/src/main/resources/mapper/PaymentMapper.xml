@@ -90,6 +90,12 @@
         ORDER BY next_requery_at LIMIT 50
     </select>
 
+    <select id="countConfirming" resultType="long">
+        SELECT count(*) FROM payment
+        WHERE status = 'CONFIRMING'
+        <if test="delayedOnly">AND requery_count > 0</if>
+    </select>
+
     <select id="findApprovedOn" resultType="com.reservepay.contracts.PaymentRecords$Entry">
         SELECT id AS payment_id, payment_key, pg_tx_id, amount FROM payment
         WHERE status IN ('APPROVED','PARTIAL_CANCELED','CANCELED') AND capture_date = #{date}

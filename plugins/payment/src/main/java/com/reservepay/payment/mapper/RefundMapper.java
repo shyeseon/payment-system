@@ -27,6 +27,9 @@ public interface RefundMapper {
     /** 첫 시도 중 서버가 멈춰 REQUESTED로 남은 건도 포함 */
     List<RefundRequest> findRetryDue();
 
+    /** 다시 시도하려고 기다리는 환불 수 */
+    long countRetryWaiting();
+
     List<PaymentRecords.Entry> findRefundsDoneOn(LocalDate date);
 
     long totalRefundedUntil(LocalDate date);

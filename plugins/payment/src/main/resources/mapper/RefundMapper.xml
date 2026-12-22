@@ -49,6 +49,10 @@
         ORDER BY coalesce(next_retry_at, created_at) LIMIT 50
     </select>
 
+    <select id="countRetryWaiting" resultType="long">
+        SELECT count(*) FROM refund_request WHERE status IN ('REQUESTED','RETRY_WAIT')
+    </select>
+
     <select id="findRefundsDoneOn" resultType="com.reservepay.contracts.PaymentRecords$Entry">
         SELECT r.payment_id, p.payment_key, p.pg_tx_id, r.amount
         FROM refund_request r JOIN payment p ON p.id = r.payment_id
