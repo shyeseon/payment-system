@@ -11,29 +11,31 @@ import com.reservepay.pgfake.model.FakePgPayment;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 테스트용 가짜 PG. 토스와 같은 순서(결제창 인증 → 서버 승인)로 동작하고, 채널 목록에 FAKE_A가 있을 때만 켜진다 */
-@Component
-@ConditionalOnExpression("'${reservepay.pg.channels}'.contains('FAKE_A')")
+/**
+ * 테스트용 가짜 PG. 토스와 같은 순서(결제창 인증 → 서버 승인)로 동작한다.
+ * 채널마다 하나씩 만들어지고({@link FakePgChannels}), 장애를 켜면 모든 호출이 응답 없이 실패한다
+ */
 public class FakePgClient implements PgClient {
 
-    public static final String CHANNEL = "FAKE_A";
-
+    private final String channel;
     private final FakePgMapper fakePgMapper;
     private final ApplicationEventPublisher events;
+    private final FakeFaults faults;
 
-    public FakePgClient(FakePgMapper fakePgMapper, ApplicationEventPublisher events) {
+    public FakePgClient(String channel, FakePgMapper fakePgMapper, ApplicationEventPublisher events,
+                        FakeFaults faults) {
+        this.channel = channel;
         this.fakePgMapper = fakePgMapper;
         this.events = events;
+        this.faults = faults;
     }
 
     @Override
     public String channel() {
-        return CHANNEL;
+        return channel;
     }
 
     @Override
@@ -49,6 +51,7 @@ public class FakePgClient implements PgClient {
     @Override
     @Transactional
     public PgResult confirm(PgRef ref, long amount) {
+        faults.check(channel);
         FakePgPayment p = fakePgMapper.findByPaymentKey(ref.paymentKey());
         if (p != null && p.amount() != amount) {
             return PgResult.failed("AMOUNT_MISMATCH");
@@ -61,6 +64,7 @@ public class FakePgClient implements PgClient {
 
     @Override
     public PgResult getPayment(PgRef ref) {
+        faults.check(channel);
         FakePgPayment p = fakePgMapper.findByPaymentKey(ref.paymentKey());
         return p == null ? PgResult.notFound() : toResult(p, p.status());
     }
@@ -68,6 +72,7 @@ public class FakePgClient implements PgClient {
     @Override
     @Transactional
     public PgResult cancel(PgRef ref, long cancelAmount, long remaining, String reason, String idempotencyKey) {
+        faults.check(channel);
         FakePgPayment before = fakePgMapper.findByPaymentKey(ref.paymentKey());
         if (before == null) {
             return PgResult.notFound();
@@ -95,6 +100,7 @@ public class FakePgClient implements PgClient {
     @Override
     @Transactional
     public PgResult chargeBillingKey(String billingKey, String customerKey, PgRef ref, long amount, String orderName) {
+        faults.check(channel);
         FakeBillingKey key = fakePgMapper.findBillingKey(billingKey);
         if (key == null || !"ISSUED".equals(key.status())) {
             return PgResult.failed("UNKNOWN_BILLING_KEY");
@@ -102,13 +108,13 @@ public class FakePgClient implements PgClient {
         if (Boolean.TRUE.equals(key.alwaysDecline())) {
             return PgResult.failed("CARD_DECLINED"); // 한도·정지 흉내 (5.3)
         }
-        fakePgMapper.authenticate(CHANNEL, newTxId(), ref.paymentKey(), amount, 0);
+        fakePgMapper.authenticate(channel, newTxId(), ref.paymentKey(), amount, 0);
         return confirm(ref, amount);
     }
 
     /** 가짜 PG의 정산 내역 — 명세 9.4, 16.3. 정산 플러그인이 받아 저장한다 */
     private void record(String type, String pgTxId, String paymentKey, long amount) {
-        events.publishEvent(new PgTransactionRecorded(CHANNEL,
+        events.publishEvent(new PgTransactionRecorded(channel,
                 new PgTransaction(type, pgTxId, paymentKey, amount), Kst.today()));
     }
 

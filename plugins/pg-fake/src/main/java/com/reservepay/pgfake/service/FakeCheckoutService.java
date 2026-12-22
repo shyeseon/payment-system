@@ -3,8 +3,10 @@ package com.reservepay.pgfake.service;
 import com.reservepay.contracts.event.DemoCardIssued;
 import com.reservepay.contracts.event.DemoMembersCreated;
 import com.reservepay.pgfake.mapper.FakePgMapper;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
@@ -12,23 +14,29 @@ import org.springframework.stereotype.Service;
 
 /** 고객이 PG 화면에서 하는 행동을 흉내 낸다: 결제 인증, 카드 등록 */
 @Service
-@ConditionalOnExpression("'${reservepay.pg.channels}'.contains('FAKE_A')")
+@ConditionalOnExpression("'${reservepay.pg.channels}'.contains('FAKE_')")
 public class FakeCheckoutService {
 
     private final FakePgMapper fakePgMapper;
     private final ApplicationEventPublisher events;
 
-    public FakeCheckoutService(FakePgMapper fakePgMapper, ApplicationEventPublisher events) {
+    private final String demoChannel;
+
+    public FakeCheckoutService(FakePgMapper fakePgMapper, ApplicationEventPublisher events,
+                               @Value("${reservepay.pg.channels}") List<String> channels) {
         this.fakePgMapper = fakePgMapper;
         this.events = events;
+        this.demoChannel = channels.stream().map(String::trim).filter(c -> c.startsWith("FAKE_")).findFirst().orElseThrow();
     }
 
-    public Map<String, Object> checkout(String paymentKey, long amount, String simulate, int installmentMonths) {
+    /** channel: 주문을 만들 때 받은 채널. 가짜 PG의 장부에 남길 뿐이라 없으면 첫 채널로 적는다 */
+    public Map<String, Object> checkout(String channel, String paymentKey, long amount, String simulate,
+                                        int installmentMonths) {
         if ("FAIL".equals(simulate)) {
             return Map.of("status", "FAILED", "message", "카드사 거절 (시뮬레이션)");
         }
         String pgTxId = FakePgClient.newTxId();
-        fakePgMapper.authenticate(FakePgClient.CHANNEL, pgTxId, paymentKey, amount, installmentMonths);
+        fakePgMapper.authenticate(channel == null ? demoChannel : channel, pgTxId, paymentKey, amount, installmentMonths);
         return Map.of("status", "IN_PROGRESS", "pgTxId", pgTxId);
     }
 
@@ -47,6 +55,6 @@ public class FakeCheckoutService {
     public void seedDemoCard(DemoMembersCreated event) {
         String billingKey = "FAKEBKSEED" + event.customerId();
         fakePgMapper.insertBillingKey(billingKey, "데모카드 1234", false);
-        events.publishEvent(new DemoCardIssued(event.customerId(), FakePgClient.CHANNEL, billingKey, "데모카드 1234"));
+        events.publishEvent(new DemoCardIssued(event.customerId(), demoChannel, billingKey, "데모카드 1234"));
     }
 }

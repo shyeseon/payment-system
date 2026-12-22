@@ -25,7 +25,7 @@ server:
 reservepay:
   pg:
     circuit-open-seconds: ${PG_CIRCUIT_OPEN_SECONDS:30}   # 차단한 뒤 시험 호출까지 기다리는 시간 (9.2)
-    channels: ${PG_CHANNELS:TOSS}   # 우선순위 순, 쉼표로 구분. TOSS | FAKE_A(테스트 전용, /fakepg 주소가 열림)
+    channels: ${PG_CHANNELS:TOSS}   # 우선순위 순, 쉼표로 구분. TOSS | FAKE_A, FAKE_B(테스트 전용, /fakepg 주소가 열림)
   payout:
     fail-rate: 0.05          # 가짜 이체 실패율 5%
   fee-rate-bps: 300          # 수수료 3.0% (basis points)
