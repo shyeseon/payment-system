@@ -6,7 +6,7 @@ import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.context.annotation.ComponentScan;
 
-/** 운영: 거래 이력, 감사, 수동 확인 큐 */
+/** 운영: 거래 이력, 감사, 수동 확인 큐, 기능 상태, 지표, 경보 */
 @AutoConfiguration
 @ComponentScan
 @MapperScan("com.reservepay.operation.mapper")

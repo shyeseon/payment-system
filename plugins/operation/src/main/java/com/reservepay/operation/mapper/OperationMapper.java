@@ -1,5 +1,6 @@
 package com.reservepay.operation.mapper;
 
+import com.reservepay.operation.model.Alert;
 import com.reservepay.operation.model.ManualReview;
 import java.util.List;
 import org.apache.ibatis.annotations.Param;
@@ -21,4 +22,18 @@ public interface OperationMapper {
     List<ManualReview> findManualReviews(String status);
 
     int resolveManualReview(@Param("id") Long id, @Param("note") String note, @Param("resolvedBy") Long resolvedBy);
+
+    long countOpenReviews();
+
+    long oldestOpenReviewMinutes();
+
+    // ---- alert ----
+
+    boolean raiseAlert(@Param("key") String key, @Param("message") String message);
+
+    int resolveAlertByKey(String key);
+
+    int resolveAlertById(@Param("id") Long id, @Param("resolvedBy") Long resolvedBy);
+
+    List<Alert> findAlerts(String status);
 }

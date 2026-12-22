@@ -12,6 +12,8 @@ public interface OutboxMapper {
 
     List<Notification> findPendingNotifications();
 
+    long countPendingNotifications();
+
     int markNotificationSent(Long id);
 
     int markNotificationFailed(Long id);

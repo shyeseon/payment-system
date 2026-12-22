@@ -6,6 +6,10 @@
         id, kind, ref_type, ref_id, reason, status, action_note, resolved_by, created_at, resolved_at
     </sql>
 
+    <sql id="alertColumns">
+        id, alert_key, message, status, occurrences, created_at, last_seen_at, resolved_at, resolved_by
+    </sql>
+
     <insert id="insertHistory">
         INSERT INTO transaction_history(order_id, payment_id, event, from_status, to_status, actor, detail)
         VALUES (#{orderId}, #{paymentId}, #{event}, #{fromStatus}, #{toStatus}, #{actor}, #{detail})
@@ -32,5 +36,38 @@
                resolved_at = now()
         WHERE id = #{id} AND status = 'OPEN'
     </update>
+
+    <select id="countOpenReviews" resultType="long">
+        SELECT count(*) FROM manual_review_queue WHERE status = 'OPEN'
+    </select>
+
+    <select id="oldestOpenReviewMinutes" resultType="long">
+        SELECT COALESCE(floor(extract(epoch FROM now() - min(created_at)) / 60), 0)
+        FROM manual_review_queue WHERE status = 'OPEN'
+    </select>
+
+    <!-- 새로 열렸으면 true, 이미 열려 있어 횟수만 늘었으면 false -->
+    <select id="raiseAlert" resultType="boolean" affectData="true" flushCache="true">
+        INSERT INTO alert(alert_key, message, status) VALUES (#{key}, #{message}, 'OPEN')
+        ON CONFLICT (alert_key) WHERE status = 'OPEN'
+        DO UPDATE SET occurrences = alert.occurrences + 1, last_seen_at = now(), message = EXCLUDED.message
+        RETURNING occurrences = 1
+    </select>
+
+    <update id="resolveAlertByKey">
+        UPDATE alert SET status = 'RESOLVED', resolved_at = now()
+        WHERE alert_key = #{key} AND status = 'OPEN'
+    </update>
+
+    <update id="resolveAlertById">
+        UPDATE alert SET status = 'RESOLVED', resolved_at = now(), resolved_by = #{resolvedBy}
+        WHERE id = #{id} AND status = 'OPEN'
+    </update>
+
+    <select id="findAlerts" resultType="com.reservepay.operation.model.Alert">
+        SELECT <include refid="alertColumns"/> FROM alert
+        WHERE status = #{status}
+        ORDER BY last_seen_at DESC LIMIT 200
+    </select>
 
 </mapper>

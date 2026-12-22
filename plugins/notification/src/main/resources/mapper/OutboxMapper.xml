@@ -29,4 +29,8 @@
         WHERE id = #{id} AND status = 'PENDING'
     </update>
 
+    <select id="countPendingNotifications" resultType="long">
+        SELECT count(*) FROM notification_outbox WHERE status = 'PENDING'
+    </select>
+
 </mapper>
