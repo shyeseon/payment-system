@@ -20,6 +20,8 @@ public final class MemberErrors {
             "다시 시도하거나 결제 비밀번호를 사용해 주세요.", Retry.NO);
     public static final ErrorCode MEM_1007 = new ErrorCode("MEM-1007", 409, "등록된 패스키가 없습니다.",
             "결제 비밀번호로 인증하거나 패스키를 등록해 주세요.", Retry.NO);
+    public static final ErrorCode MEM_1008 = new ErrorCode("MEM-1008", 429, "로그인 시도가 너무 많습니다.",
+            "5분 뒤에 다시 시도해 주세요.", Retry.YES);
     public static final ErrorCode PAY_3006 = new ErrorCode("PAY-3006", 401, "결제 인증이 필요하거나 만료되었습니다.",
             "결제 비밀번호나 패스키로 다시 인증해 주세요.", Retry.NO);
 

@@ -21,6 +21,8 @@ server:
   port: 8080
   error:
     include-stacktrace: never
+  # 프록시 뒤에서 HTTPS를 쓰면 native. 프록시가 알려 준 주소와 프로토콜을 믿는다 (13.6)
+  forward-headers-strategy: ${FORWARD_HEADERS:none}
 
 reservepay:
   pg:

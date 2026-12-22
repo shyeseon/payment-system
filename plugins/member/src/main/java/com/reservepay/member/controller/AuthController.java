@@ -37,9 +37,10 @@ public class AuthController {
     }
 
     @PostMapping("/auth/login")
-    public Map<String, Object> login(@RequestBody @Validated LoginRequest req, HttpServletResponse response) {
+    public Map<String, Object> login(@RequestBody @Validated LoginRequest req, HttpServletRequest request,
+                                     HttpServletResponse response) {
         AuthService.Login login = authService.login(req.email(), req.password());
-        writeCookies(response, login.tokens());
+        writeCookies(request, response, login.tokens());
         Member member = login.member();
         return Map.of("memberId", member.id(), "name", member.name(), "role", member.role());
     }
@@ -47,7 +48,7 @@ public class AuthController {
     @PostMapping("/auth/refresh")
     public Map<String, Object> refresh(HttpServletRequest request, HttpServletResponse response) {
         AuthService.TokenPair pair = authService.refresh(readCookie(request, "refresh_token"));
-        writeCookies(response, pair);
+        writeCookies(request, response, pair);
         return Map.of("refreshed", true);
     }
 
@@ -57,8 +58,8 @@ public class AuthController {
         if (member != null) {
             authService.logout(member.id());
         }
-        expireCookie(response, "access_token");
-        expireCookie(response, "refresh_token");
+        addCookie(request, response, "access_token", "", 0);
+        addCookie(request, response, "refresh_token", "", 0);
         return Map.of("loggedOut", true);
     }
 
@@ -68,20 +69,17 @@ public class AuthController {
         return Map.of("memberId", member.id(), "name", member.name(), "role", member.role());
     }
 
-    private void writeCookies(HttpServletResponse response, AuthService.TokenPair pair) {
-        addCookie(response, "access_token", pair.accessToken(), AuthService.ACCESS_TTL.toSeconds());
-        addCookie(response, "refresh_token", pair.refreshToken(), AuthService.REFRESH_TTL.toSeconds());
+    private void writeCookies(HttpServletRequest request, HttpServletResponse response, AuthService.TokenPair pair) {
+        addCookie(request, response, "access_token", pair.accessToken(), AuthService.ACCESS_TTL.toSeconds());
+        addCookie(request, response, "refresh_token", pair.refreshToken(), AuthService.REFRESH_TTL.toSeconds());
     }
 
-    private void addCookie(HttpServletResponse response, String name, String value, long maxAgeSeconds) {
-        // SameSite=Lax: 결제창 복귀 시 쿠키 유지 — 명세 13.4. secure는 로컬 http라 끔. 운영 전환 시 true
+    private void addCookie(HttpServletRequest request, HttpServletResponse response, String name, String value,
+                           long maxAgeSeconds) {
+        // SameSite=Lax: 결제창 복귀 시 쿠키 유지 — 명세 13.4. HTTPS로 들어온 요청이면 Secure를 붙인다 (13.6)
         ResponseCookie cookie = ResponseCookie.from(name, value)
-                .httpOnly(true).sameSite("Lax").path("/").maxAge(maxAgeSeconds).build();
+                .httpOnly(true).secure(request.isSecure()).sameSite("Lax").path("/").maxAge(maxAgeSeconds).build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
-    }
-
-    private void expireCookie(HttpServletResponse response, String name) {
-        addCookie(response, name, "", 0);
     }
 
     private static String readCookie(HttpServletRequest request, String name) {

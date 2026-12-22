@@ -35,6 +35,11 @@ services:
       DB_USER: reservepay
       DB_PASSWORD: reservepay
       REDIS_URL: redis://redis:6379          # 비우면 Redis 없이 DB만으로 동작
+      # 웹 보안. CSP_MODE: report(위반을 보고만 받음) | enforce(막음) | off
+      CSP_MODE: ${CSP_MODE:-report}
+      # HTTPS로 서비스할 때: 프록시 뒤면 FORWARD_HEADERS=native, 평문 요청을 돌려보내려면 FORCE_HTTPS=true
+      FORWARD_HEADERS: ${FORWARD_HEADERS:-none}
+      FORCE_HTTPS: ${FORCE_HTTPS:-false}
       # 키는 프로젝트 폴더의 .env 파일에 둔다 (git 제외). 키 없이 테스트: PG_CHANNELS=FAKE_A docker compose up
       PG_CHANNELS: ${PG_CHANNELS:-TOSS}
       CONFIRM_BEFORE_SLOT: ${CONFIRM_BEFORE_SLOT:-false}   # 테스트 전용: 예약 시간 전 방문·노쇼 확정 허용

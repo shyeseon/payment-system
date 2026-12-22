@@ -1,5 +1,6 @@
 package com.reservepay.member.service;
 
+import com.reservepay.contracts.OperationLog;
 import com.reservepay.core.exception.ApiException;
 import com.reservepay.core.exception.ErrorCode;
 import com.reservepay.core.security.AuthMember;
@@ -30,35 +31,54 @@ public class AuthService implements Authenticator {
 
     public static final Duration ACCESS_TTL = Duration.ofMinutes(15);
     public static final Duration REFRESH_TTL = Duration.ofDays(14);
+    private static final int LOGIN_FAILURE_LIMIT = 5;                         // 로그인 시도: 계정당 5분에 5회 (17.3)
+    private static final Duration LOGIN_FAILURE_WINDOW = Duration.ofMinutes(5);
 
     private final MemberMapper memberMapper;
     private final PasswordEncoder passwordEncoder;
+    private final OperationLog operationLog;
     private final SecureRandom random = new SecureRandom();
 
-    public AuthService(MemberMapper memberMapper, PasswordEncoder passwordEncoder) {
+    public AuthService(MemberMapper memberMapper, PasswordEncoder passwordEncoder, OperationLog operationLog) {
         this.memberMapper = memberMapper;
         this.passwordEncoder = passwordEncoder;
+        this.operationLog = operationLog;
     }
 
     public record TokenPair(String accessToken, String refreshToken) {}
 
     public record Login(Member member, TokenPair tokens) {}
 
-    @Transactional
+    /** 트랜잭션을 걸지 않는다. 비밀번호 해시 계산(약 0.1초) 동안 DB 커넥션을 붙잡지 않기 위함 */
     public Long signup(String email, String rawPassword, String name, String role) {
+        String passwordHash = passwordEncoder.encode(rawPassword);
         try {
-            return memberMapper.insert(email, passwordEncoder.encode(rawPassword), name, role);
+            return memberMapper.insert(email, passwordHash, name, role);
         } catch (DuplicateKeyException e) {
             throw new ApiException(MemberErrors.MEM_1001);
         }
     }
 
-    @Transactional
+    /**
+     * 틀린 시도가 5분 안에 5번 쌓이면 맞는 비밀번호도 받지 않는다. 없는 계정도 같은 방식으로 세어
+     * 응답만으로 가입 여부를 알 수 없게 한다. 실패 기록은 오류로 끝나도 남아야 해서 롤백하지 않는다
+     */
+    @Transactional(noRollbackFor = ApiException.class)
     public Login login(String email, String rawPassword) {
+        memberMapper.lockLogin(email); // 같은 계정에 동시에 온 시도를 한 줄로 세워 5번을 넘겨 시도하지 못하게 한다
+        Instant since = Instant.now().minus(LOGIN_FAILURE_WINDOW);
+        if (memberMapper.countLoginFailures(email, since) >= LOGIN_FAILURE_LIMIT) {
+            throw new ApiException(MemberErrors.MEM_1008);
+        }
         Member member = memberMapper.findByEmail(email);
         if (member == null || !passwordEncoder.matches(rawPassword, member.passwordHash())) {
+            memberMapper.insertLoginFailure(email);
+            if (member != null && memberMapper.countLoginFailures(email, since) >= LOGIN_FAILURE_LIMIT) {
+                operationLog.audit(member.id(), "LOGIN_BLOCKED", "MEMBER", member.id().toString(), "5분 동안 5회 실패");
+            }
             throw new ApiException(MemberErrors.MEM_1002);
         }
+        operationLog.audit(member.id(), "LOGIN", "MEMBER", member.id().toString(), null);
         return new Login(member, issuePair(member.id()));
     }
 
@@ -93,6 +113,7 @@ public class AuthService implements Authenticator {
     @Scheduled(cron = "0 30 4 * * *", zone = "Asia/Seoul")
     public void cleanupExpiredTokens() {
         memberMapper.deleteExpiredTokens();
+        memberMapper.deleteLoginFailuresBefore(Instant.now().minus(Duration.ofDays(1)));
     }
 
     private TokenPair issuePair(Long memberId) {

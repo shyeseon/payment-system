@@ -47,4 +47,20 @@
         DELETE FROM auth_token WHERE expires_at &lt; now()
     </delete>
 
+    <select id="lockLogin" resultType="string">
+        SELECT pg_advisory_xact_lock(hashtext(#{email}))::text
+    </select>
+
+    <insert id="insertLoginFailure">
+        INSERT INTO login_failure(email) VALUES (#{email})
+    </insert>
+
+    <select id="countLoginFailures" resultType="int">
+        SELECT count(*) FROM login_failure WHERE email = #{email} AND failed_at > #{since}
+    </select>
+
+    <delete id="deleteLoginFailuresBefore">
+        DELETE FROM login_failure WHERE failed_at &lt; #{before}
+    </delete>
+
 </mapper>

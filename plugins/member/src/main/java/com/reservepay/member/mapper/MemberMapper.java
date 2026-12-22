@@ -30,4 +30,15 @@ public interface MemberMapper {
     int deleteTokensOfMember(Long memberId);
 
     int deleteExpiredTokens();
+
+    // ---- login_failure ----
+
+    /** 트랜잭션이 끝날 때까지 같은 계정의 로그인 시도를 기다리게 한다 */
+    String lockLogin(String email);
+
+    void insertLoginFailure(String email);
+
+    int countLoginFailures(@Param("email") String email, @Param("since") Instant since);
+
+    int deleteLoginFailuresBefore(Instant before);
 }
