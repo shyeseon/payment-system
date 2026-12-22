@@ -6,6 +6,8 @@ import com.reservepay.contracts.Deposits.Deposit;
 import com.reservepay.contracts.Notifications;
 import com.reservepay.contracts.OperationLog;
 import com.reservepay.contracts.OrderStatus;
+import com.reservepay.contracts.RateLimiter;
+import com.reservepay.contracts.SeatCounter;
 import com.reservepay.contracts.SettlementLedger;
 import com.reservepay.contracts.SharedErrors;
 import com.reservepay.core.common.Kst;
@@ -37,6 +39,7 @@ public class OrderService {
 
     private static final Duration HOLD_TTL = Duration.ofMinutes(10);   // 좌석 선점 만료 (17.1)
     private static final int NO_DEPOSIT_MAX_ACTIVE = 3;                // 예약금 없는 예약 동시 보유 (4.6 권장값)
+    private static final Duration ATTEMPT_WINDOW = Duration.ofMinutes(1); // 예약 시도는 회원당 분당 10회 (17.3)
 
     private final OrderMapper orderMapper;
     private final RestaurantMapper restaurantMapper;
@@ -48,6 +51,9 @@ public class OrderService {
     private final TransactionTemplate transactionTemplate;
     private final int feeRateBps;
     private final boolean confirmBeforeSlot;
+    private final SeatCounter seatCounter;
+    private final RateLimiter rateLimiter;
+    private final int attemptsPerMinute;
 
     public OrderService(OrderMapper orderMapper, RestaurantMapper restaurantMapper, Deposits deposits,
                         ObjectProvider<SettlementLedger> settlementLedger,
@@ -55,7 +61,9 @@ public class OrderService {
                         ObjectProvider<Notifications> notifications,
                         TransactionTemplate transactionTemplate,
                         @Value("${reservepay.fee-rate-bps:300}") int feeRateBps,
-                        @Value("${reservepay.reservation.confirm-before-slot:false}") boolean confirmBeforeSlot) {
+                        @Value("${reservepay.reservation.confirm-before-slot:false}") boolean confirmBeforeSlot,
+                        ObjectProvider<SeatCounter> seatCounter, ObjectProvider<RateLimiter> rateLimiter,
+                        @Value("${reservepay.reservation.attempts-per-minute:10}") int attemptsPerMinute) {
         this.orderMapper = orderMapper;
         this.restaurantMapper = restaurantMapper;
         this.deposits = deposits;
@@ -66,19 +74,61 @@ public class OrderService {
         this.transactionTemplate = transactionTemplate;
         this.feeRateBps = feeRateBps;
         this.confirmBeforeSlot = confirmBeforeSlot;
+        this.seatCounter = seatCounter.getIfAvailable(() -> SeatCounter.NONE);
+        this.rateLimiter = rateLimiter.getIfAvailable(RateLimiter.Local::new);
+        this.attemptsPerMinute = attemptsPerMinute;
     }
 
     /**
-     * 주문 생성 — 명세 4.2.
-     * 멱등성 키 확인 → 좌석 선점 → 주문 생성(결제 대기). 주문서는 결제 전에 만든다.
+     * 주문 생성 — 명세 4.2, 7장.
+     * 요청 제한 → 좌석 카운터에서 먼저 선점 → 성공한 요청만 DB 트랜잭션으로. 카운터를 쓸 수 없으면 바로 DB로 간다.
+     * 좌석의 최종 판정은 DB의 조건부 UPDATE가 한다
      */
-    @Transactional
     public Map<String, Object> create(Long memberId, Long slotId, int headcount, String idempotencyKey,
                                       String method, boolean autoPay) {
+        if (!rateLimiter.allow("order:" + memberId, attemptsPerMinute, ATTEMPT_WINDOW)) {
+            throw new ApiException(ReservationErrors.RSV_2011);
+        }
+        SeatCounter.Hold hold = seatCounter.tryHold(slotId, headcount, () -> remainingInDb(slotId));
+        if (hold == SeatCounter.Hold.FULL) {
+            // 이미 성공한 요청을 다시 보낸 것이면 그 결과를 돌려준다 (4.2 원칙)
+            Order existing = orderMapper.findByIdempotencyKey(memberId, idempotencyKey);
+            if (existing != null) {
+                return toCreateResponse(existing);
+            }
+            throw new ApiException(ReservationErrors.RSV_2001);
+        }
+        boolean seatTaken = false;
+        try {
+            Created created = transactionTemplate.execute(
+                    tx -> createInTx(memberId, slotId, headcount, idempotencyKey, method, autoPay));
+            seatTaken = created.isNew();
+            return created.response();
+        } catch (ApiException e) {
+            // DB에 좌석이 없었다면 카운터가 실제보다 컸던 것이라 되돌리지 않는다
+            seatTaken = e.errorCode == ReservationErrors.RSV_2001;
+            throw e;
+        } finally {
+            if (hold == SeatCounter.Hold.HELD && !seatTaken) {
+                seatCounter.release(slotId, headcount);
+            }
+        }
+    }
+
+    private int remainingInDb(Long slotId) {
+        SeatSlot slot = restaurantMapper.findSlotById(slotId);
+        return slot == null ? -1 : slot.totalSeats() - slot.reservedCount();
+    }
+
+    /** isNew: 이번 요청이 좌석을 차지했는지. 같은 멱등성 키의 재요청이면 false */
+    private record Created(Map<String, Object> response, boolean isNew) {}
+
+    private Created createInTx(Long memberId, Long slotId, int headcount, String idempotencyKey,
+                               String method, boolean autoPay) {
         // 멱등성 키 확인을 선점보다 먼저 (4.2 원칙)
         Order existing = orderMapper.findByIdempotencyKey(memberId, idempotencyKey);
         if (existing != null) {
-            return toCreateResponse(existing);
+            return new Created(toCreateResponse(existing), false);
         }
 
         SeatSlot slot = restaurantMapper.findSlotById(slotId);
@@ -125,7 +175,7 @@ public class OrderService {
         if (deposit == 0) {
             notifications.send(memberId, "예약 확정", "예약금 없는 예약이 확정되었습니다.");
         }
-        return toCreateResponse(orderMapper.findById(orderId));
+        return new Created(toCreateResponse(orderMapper.findById(orderId)), true);
     }
 
     /** 조건을 확인할 플러그인이 하나라도 빠져 있으면 신청할 수 없다 */
@@ -177,6 +227,7 @@ public class OrderService {
             notifications.send(order.memberId(), "예약 취소",
                     "예약이 취소되었습니다. 환불 예정 금액 " + refundAmount + "원");
         });
+        seatCounter.release(order.seatSlotId(), order.headcount());
     }
 
     public Map<String, Object> confirmVisitByOwner(Long ownerMemberId, Long orderId) {

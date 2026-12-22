@@ -1,6 +1,7 @@
 package com.reservepay.reservation.service;
 
 import com.reservepay.contracts.OperationLog;
+import com.reservepay.contracts.SeatCounter;
 import com.reservepay.core.common.Kst;
 import com.reservepay.core.exception.ApiException;
 import com.reservepay.core.exception.ErrorCode;
@@ -15,6 +16,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,10 +36,15 @@ public class RestaurantSettingsService {
 
     private final RestaurantMapper restaurantMapper;
     private final OperationLog operationLog;
+    private final RestaurantCache restaurantCache;
+    private final SeatCounter seatCounter;
 
-    public RestaurantSettingsService(RestaurantMapper restaurantMapper, OperationLog operationLog) {
+    public RestaurantSettingsService(RestaurantMapper restaurantMapper, OperationLog operationLog,
+                                     RestaurantCache restaurantCache, ObjectProvider<SeatCounter> seatCounter) {
         this.restaurantMapper = restaurantMapper;
         this.operationLog = operationLog;
+        this.restaurantCache = restaurantCache;
+        this.seatCounter = seatCounter.getIfAvailable(() -> SeatCounter.NONE);
     }
 
     public RestaurantSettingsResponse find(Long ownerId) {
@@ -54,6 +61,7 @@ public class RestaurantSettingsService {
             throw new ApiException(ReservationErrors.RSV_2008);
         }
         savePolicy(ownerId, id, policy);
+        AfterCommit.run(restaurantCache::evictList);
         return view(restaurantMapper.findById(id));
     }
 
@@ -63,6 +71,7 @@ public class RestaurantSettingsService {
         restaurantMapper.rename(restaurant.id(), name);
         operationLog.audit(ownerId, "RESTAURANT_RENAME", "RESTAURANT", restaurant.id().toString(),
                 restaurant.name() + " -> " + name);
+        AfterCommit.run(restaurantCache::evictList);
         return find(ownerId);
     }
 
@@ -70,6 +79,7 @@ public class RestaurantSettingsService {
     public RestaurantSettingsResponse changePolicy(Long ownerId, RestaurantPolicyRequest policy) {
         validate(policy);
         savePolicy(ownerId, requireMine(ownerId).id(), policy);
+        AfterCommit.run(restaurantCache::evictList);
         return find(ownerId);
     }
 
@@ -85,6 +95,7 @@ public class RestaurantSettingsService {
                 .flatMap(date -> times.stream().map(time -> date.atTime(time).atZone(Kst.ZONE).toInstant()))
                 .filter(slotAt -> slotAt.isAfter(now)).distinct().toList();
         int created = slotAts.isEmpty() ? 0 : restaurantMapper.insertSlots(restaurant.id(), slotAts, totalSeats);
+        from.datesUntil(to.plusDays(1)).forEach(date -> restaurantCache.evictSlots(restaurant.id(), date));
         return Map.of("created", created, "skipped", from.datesUntil(to.plusDays(1)).count() * times.size() - created);
     }
 
@@ -97,6 +108,8 @@ public class RestaurantSettingsService {
         if (restaurantMapper.updateTotalSeats(slotId, restaurant.id(), totalSeats) == 0) {
             throw new ApiException(ReservationErrors.RSV_2009);
         }
+        restaurantCache.evictSlots(restaurant.id(), Kst.dateOf(slot.slotAt()));
+        seatCounter.reset(slotId); // 다음 요청이 바뀐 좌석 수로 다시 채운다
         return Map.of("slotId", slotId, "totalSeats", totalSeats);
     }
 

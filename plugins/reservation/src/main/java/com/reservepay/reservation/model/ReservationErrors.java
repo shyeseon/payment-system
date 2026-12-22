@@ -21,6 +21,8 @@ public final class ReservationErrors {
             "예약된 좌석 수를 확인해 주세요.", Retry.NO);
     public static final ErrorCode RSV_2010 = new ErrorCode("RSV-2010", 409, "이 식당은 자동결제를 사용하지 않습니다.",
             "자동결제 없이 예약해 주세요.", Retry.NO);
+    public static final ErrorCode RSV_2011 = new ErrorCode("RSV-2011", 429, "예약 요청이 너무 많습니다.",
+            "잠시 후 다시 시도해 주세요.", Retry.YES);
 
     private ReservationErrors() {}
 }

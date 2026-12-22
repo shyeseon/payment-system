@@ -3,6 +3,7 @@ package com.reservepay.reservation.service;
 import com.reservepay.contracts.Deposits;
 import com.reservepay.contracts.OperationLog;
 import com.reservepay.contracts.OrderStatus;
+import com.reservepay.contracts.SeatCounter;
 import com.reservepay.core.exception.ApiException;
 import com.reservepay.reservation.mapper.OrderMapper;
 import com.reservepay.reservation.mapper.RestaurantMapper;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -30,15 +32,18 @@ public class OrderBatch {
     private final Deposits deposits;
     private final OperationLog operationLog;
     private final TransactionTemplate transactionTemplate;
+    private final SeatCounter seatCounter;
 
     public OrderBatch(OrderMapper orderMapper, OrderService orderService, RestaurantMapper restaurantMapper,
-                      Deposits deposits, OperationLog operationLog, TransactionTemplate transactionTemplate) {
+                      Deposits deposits, OperationLog operationLog, TransactionTemplate transactionTemplate,
+                      ObjectProvider<SeatCounter> seatCounter) {
         this.orderMapper = orderMapper;
         this.orderService = orderService;
         this.restaurantMapper = restaurantMapper;
         this.deposits = deposits;
         this.operationLog = operationLog;
         this.transactionTemplate = transactionTemplate;
+        this.seatCounter = seatCounter.getIfAvailable(() -> SeatCounter.NONE);
     }
 
     /** 좌석 선점 만료 — 1분 주기 (7장 4단계, 17.1) */
@@ -53,6 +58,7 @@ public class OrderBatch {
                     }
                     if (orderMapper.transition(order.id(), OrderStatus.PENDING_PAYMENT, OrderStatus.EXPIRED) > 0) {
                         restaurantMapper.releaseSeats(order.seatSlotId(), order.headcount());
+                        AfterCommit.run(() -> seatCounter.release(order.seatSlotId(), order.headcount()));
                         operationLog.history(order.id(), null, "HOLD_EXPIRED",
                                 OrderStatus.PENDING_PAYMENT, OrderStatus.EXPIRED, "SYSTEM", null);
                     }

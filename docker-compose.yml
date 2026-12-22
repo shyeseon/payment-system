@@ -1,5 +1,4 @@
-# 설계서 3.1: 실행은 Docker Compose.
-# 1단계에서는 앱 + PostgreSQL만. (Redis 좌석 선점은 7장의 2단계, 파일 저장소는 정산서 출력 시 추가)
+# 설계서 3.1: 실행은 Docker Compose. 앱, PostgreSQL, Redis
 services:
   db:
     image: postgres:17-alpine
@@ -17,6 +16,16 @@ services:
       timeout: 3s
       retries: 20
 
+  # 좌석 선점 카운터와 캐시만 담는다. 지워져도 DB 값으로 다시 채우므로 디스크에 저장하지 않는다
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   app:
     build: .
     ports:
@@ -25,9 +34,11 @@ services:
       DB_URL: jdbc:postgresql://db:5432/reservepay
       DB_USER: reservepay
       DB_PASSWORD: reservepay
+      REDIS_URL: redis://redis:6379          # 비우면 Redis 없이 DB만으로 동작
       # 키는 프로젝트 폴더의 .env 파일에 둔다 (git 제외). 키 없이 테스트: PG_CHANNELS=FAKE_A docker compose up
       PG_CHANNELS: ${PG_CHANNELS:-TOSS}
       CONFIRM_BEFORE_SLOT: ${CONFIRM_BEFORE_SLOT:-false}   # 테스트 전용: 예약 시간 전 방문·노쇼 확정 허용
+      RESERVATION_ATTEMPTS_PER_MINUTE: ${RESERVATION_ATTEMPTS_PER_MINUTE:-10}   # scripts/smoke.py를 돌릴 때만 크게
       # 웹 푸시. 비우면 알림을 로그로만 남긴다. 키는 java scripts/VapidKeys.java로 만들고 연락처는 mailto: 또는 https:// 주소
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
@@ -40,6 +51,8 @@ services:
       TOSS_SECURITY_KEY: ${TOSS_SECURITY_KEY:-}
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
 volumes:

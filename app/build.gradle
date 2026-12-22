@@ -21,6 +21,7 @@ dependencies {
 	runtimeOnly project(':plugins:point')
 	runtimeOnly project(':plugins:settlement')
 	runtimeOnly project(':plugins:notification')
+	runtimeOnly project(':plugins:redis')          // REDIS_URL이 있을 때만 켜짐
 
 	// PG. 실제로 켤 채널은 PG_CHANNELS로 고른다
 	runtimeOnly project(':plugins:pg-toss')

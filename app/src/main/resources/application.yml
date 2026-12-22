@@ -31,6 +31,7 @@ reservepay:
   fee-rate-bps: 300          # 수수료 3.0% (basis points)
   reservation:
     confirm-before-slot: ${CONFIRM_BEFORE_SLOT:false}   # 테스트 전용. true면 예약 시간 전에도 방문·노쇼 확정 가능
+    attempts-per-minute: ${RESERVATION_ATTEMPTS_PER_MINUTE:10}   # 예약 시도 제한: 회원당 분당 10회 (17.3)
   seed: true                 # 기동 시 데모 데이터 생성
   crypto:
     password: ${CRYPTO_PASSWORD:local-demo-only}   # 빌링키 암호화 키 (운영은 환경변수 필수)
