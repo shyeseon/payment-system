@@ -197,6 +197,9 @@ public class OrderService {
     /** 취소 — 명세 4.4. 주문 ID로만 받고, 주문에 복사해 둔 환불 규정으로 계산 */
     public Map<String, Object> cancel(Long memberId, Long orderId, String refundKey) {
         Order order = requireMine(memberId, orderId);
+        if (OrderStatus.PENDING_PAYMENT.equals(order.status())) {
+            return cancelBeforePayment(order);
+        }
         long refundAmount = RefundPolicy.refundAmount(order.refundRule(), order.depositAmount(),
                 Kst.dateOf(order.slotAt()), Kst.today());
         long penalty = order.depositAmount() - refundAmount;
@@ -222,6 +225,31 @@ public class OrderService {
         result.put("refundAmount", refundAmount);
         result.put("penalty", penalty);
         result.put("refundStatus", refundStatus);
+        return result;
+    }
+
+    /**
+     * 결제 전 취소. 돈이 움직이지 않았으므로 환불도 위약금도 없고, 선점 만료와 같은 방식으로 결제를 닫고 좌석을 돌려준다.
+     * 승인 요청이 이미 PG로 나갔으면 결과를 모르므로 취소하지 않는다.
+     */
+    private Map<String, Object> cancelBeforePayment(Order order) {
+        transactionTemplate.executeWithoutResult(tx -> {
+            if (!deposits.expire(order.id())) {
+                throw new ApiException(ReservationErrors.RSV_2013);
+            }
+            if (orderMapper.transition(order.id(), OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELED) == 0) {
+                throw new ApiException(SharedErrors.RSV_2004);
+            }
+            restaurantMapper.releaseSeats(order.seatSlotId(), order.headcount());
+            AfterCommit.run(() -> seatCounter.release(order.seatSlotId(), order.headcount()));
+            operationLog.history(order.id(), null, "ORDER_CANCELED", OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELED,
+                    "MEMBER:" + order.memberId(), "결제 전 취소");
+        });
+        Map<String, Object> result = new HashMap<>();
+        result.put("orderId", order.id());
+        result.put("refundAmount", 0L);
+        result.put("penalty", 0L);
+        result.put("refundStatus", null);
         return result;
     }
 

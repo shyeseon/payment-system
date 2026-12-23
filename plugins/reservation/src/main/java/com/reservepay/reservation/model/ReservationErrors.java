@@ -23,6 +23,8 @@ public final class ReservationErrors {
             "자동결제 없이 예약해 주세요.", Retry.NO);
     public static final ErrorCode RSV_2012 = new ErrorCode("RSV-2012", 409, "같은 날 이 식당에 이미 예약이 있습니다.",
             "기존 예약을 확인하거나 취소한 뒤 다시 예약해 주세요.", Retry.NO);
+    public static final ErrorCode RSV_2013 = new ErrorCode("RSV-2013", 409, "결제를 확인하는 중이라 지금은 취소할 수 없습니다.",
+            "결제 결과가 나온 뒤 다시 시도해 주세요.", Retry.YES);
     public static final ErrorCode RSV_2011 = new ErrorCode("RSV-2011", 429, "예약 요청이 너무 많습니다.",
             "잠시 후 다시 시도해 주세요.", Retry.YES);
 

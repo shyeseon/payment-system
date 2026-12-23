@@ -14,7 +14,7 @@ public interface Deposits {
     /** 환불할 수 있는 승인된 예약금 결제. 없으면 null */
     Deposit findApproved(Long orderId);
 
-    /** 좌석 선점 만료에 맞춰 결제를 닫는다. 승인 요청이 시작됐으면 false이고 만료하면 안 된다 */
+    /** 좌석 선점 만료나 결제 전 취소에 맞춰 결제를 닫는다. 승인 요청이 시작됐으면 false이고 닫으면 안 된다 */
     boolean expire(Long orderId);
 
     /** 환불 접수(멱등)와 첫 시도. 환불 상태를 돌려준다. PG를 호출하므로 트랜잭션 밖에서 부른다 */
