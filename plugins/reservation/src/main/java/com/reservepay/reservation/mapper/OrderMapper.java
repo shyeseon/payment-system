@@ -31,6 +31,13 @@ public interface OrderMapper {
     /** 예약금 없는 예약의 동시 보유 제한 — 명세 4.6 */
     int countActiveNoDeposit(Long memberId);
 
+    /** 트랜잭션이 끝날 때까지 같은 회원의 같은 식당 예약 요청을 기다리게 한다 */
+    String lockMemberRestaurant(@Param("memberId") Long memberId, @Param("restaurantId") Long restaurantId);
+
+    /** 같은 식당, 같은 날(한국 시간)에 살아 있는 예약 수. 취소·만료·결제 실패·방문·노쇼로 끝난 예약은 세지 않는다 */
+    int countActiveSameDay(@Param("memberId") Long memberId, @Param("restaurantId") Long restaurantId,
+                           @Param("slotAt") Instant slotAt);
+
     List<Order> findExpiredHolds();
 
     /** 예약일이 지난 확정 건 → 확정 대기 (4.3) */

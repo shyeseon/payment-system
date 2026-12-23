@@ -54,6 +54,7 @@ public class OrderService {
     private final SeatCounter seatCounter;
     private final RateLimiter rateLimiter;
     private final int attemptsPerMinute;
+    private final boolean onePerDay;
 
     public OrderService(OrderMapper orderMapper, RestaurantMapper restaurantMapper, Deposits deposits,
                         ObjectProvider<SettlementLedger> settlementLedger,
@@ -63,7 +64,8 @@ public class OrderService {
                         @Value("${reservepay.fee-rate-bps:300}") int feeRateBps,
                         @Value("${reservepay.reservation.confirm-before-slot:false}") boolean confirmBeforeSlot,
                         ObjectProvider<SeatCounter> seatCounter, ObjectProvider<RateLimiter> rateLimiter,
-                        @Value("${reservepay.reservation.attempts-per-minute:10}") int attemptsPerMinute) {
+                        @Value("${reservepay.reservation.attempts-per-minute:10}") int attemptsPerMinute,
+                        @Value("${reservepay.reservation.one-per-day:true}") boolean onePerDay) {
         this.orderMapper = orderMapper;
         this.restaurantMapper = restaurantMapper;
         this.deposits = deposits;
@@ -77,6 +79,7 @@ public class OrderService {
         this.seatCounter = seatCounter.getIfAvailable(() -> SeatCounter.NONE);
         this.rateLimiter = rateLimiter.getIfAvailable(RateLimiter.Local::new);
         this.attemptsPerMinute = attemptsPerMinute;
+        this.onePerDay = onePerDay;
     }
 
     /**
@@ -137,6 +140,13 @@ public class OrderService {
         }
         if (slot.slotAt().isBefore(Instant.now())) {
             throw new ApiException(ReservationErrors.RSV_2003); // 구매 가능 여부 확인
+        }
+        // 같은 식당에 같은 날 예약은 한 건만. 동시에 들어온 요청은 잠금으로 줄을 세운 뒤 센다
+        if (onePerDay) {
+            orderMapper.lockMemberRestaurant(memberId, slot.restaurantId());
+            if (orderMapper.countActiveSameDay(memberId, slot.restaurantId(), slot.slotAt()) > 0) {
+                throw new ApiException(ReservationErrors.RSV_2012);
+            }
         }
         RestaurantPolicy policy = restaurantMapper.findCurrentPolicy(slot.restaurantId());
         long deposit = (long) (policy == null ? 0 : policy.depositPerPerson()) * headcount;

@@ -49,6 +49,17 @@
         WHERE member_id = #{memberId} AND deposit_amount = 0 AND status IN ('CONFIRMED','AWAITING_CONFIRM')
     </select>
 
+    <select id="lockMemberRestaurant" resultType="string">
+        SELECT pg_advisory_xact_lock(hashtext('order:' || #{memberId} || ':' || #{restaurantId}))::text
+    </select>
+
+    <select id="countActiveSameDay" resultType="int">
+        SELECT count(*) FROM orders
+        WHERE member_id = #{memberId} AND restaurant_id = #{restaurantId}
+          AND status IN ('PENDING_PAYMENT','CONFIRMED','AWAITING_CONFIRM')
+          AND (slot_at AT TIME ZONE 'Asia/Seoul')::date = (#{slotAt}::timestamptz AT TIME ZONE 'Asia/Seoul')::date
+    </select>
+
     <select id="findExpiredHolds" resultType="com.reservepay.reservation.model.Order">
         SELECT <include refid="orderColumns"/> FROM orders
         WHERE status = 'PENDING_PAYMENT' AND hold_expires_at &lt; now() ORDER BY hold_expires_at LIMIT 100

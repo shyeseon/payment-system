@@ -45,6 +45,7 @@ services:
       # 키는 프로젝트 폴더의 .env 파일에 둔다 (git 제외). 키 없이 테스트: PG_CHANNELS=FAKE_A docker compose up
       PG_CHANNELS: ${PG_CHANNELS:-TOSS}
       CONFIRM_BEFORE_SLOT: ${CONFIRM_BEFORE_SLOT:-false}   # 테스트 전용: 예약 시간 전 방문·노쇼 확정 허용
+      ONE_RESERVATION_PER_DAY: ${ONE_RESERVATION_PER_DAY:-true}                 # scripts/smoke.py를 돌릴 때만 false
       RESERVATION_ATTEMPTS_PER_MINUTE: ${RESERVATION_ATTEMPTS_PER_MINUTE:-10}   # scripts/smoke.py를 돌릴 때만 크게
       # 웹 푸시. 비우면 알림을 로그로만 남긴다. 키는 java scripts/VapidKeys.java로 만들고 연락처는 mailto: 또는 https:// 주소
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
