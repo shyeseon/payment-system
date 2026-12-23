@@ -22,7 +22,16 @@ public class LogPushSender implements PushSender {
     @Override
     public Result send(PushSubscription subscription, String title, String body, String link) {
         log.info("[push] member={} endpoint={} title={} body={} link={}",
-                subscription.memberId(), subscription.endpoint(), title, body, link);
+                subscription.memberId(), host(subscription.endpoint()), title, body, link);
         return Result.DELIVERED;
+    }
+
+    /** 구독 주소는 그 자체가 발송 권한이라 호스트만 남긴다 */
+    private static String host(String endpoint) {
+        try {
+            return java.net.URI.create(endpoint).getHost();
+        } catch (RuntimeException e) {
+            return "****";
+        }
     }
 }
